@@ -2024,30 +2024,18 @@ if ('serviceWorker' in navigator) {
 
 <!-- EVENT COMPLETE MODAL -->
 <div class="modal-overlay" id="eventCompleteModal">
-  <div class="modal" style="max-width:460px">
+  <div class="modal" style="max-width:440px">
     <button class="modal-close" onclick="closeModal('eventCompleteModal')">&#10005;</button>
-    <div class="modal-title">🎉 Mark Event Complete</div>
-    <p style="font-size:14px;color:var(--gray);margin-bottom:20px;line-height:1.6">
-      Great work! Before closing out <strong id="ecEventName"></strong>, capture a few final details.
+    <div class="modal-title">🎉 Event Complete!</div>
+    <p style="font-size:14px;color:var(--gray);margin-bottom:16px;line-height:1.6">
+      <strong id="ecEventName"></strong> has been marked complete. The revenue and notes you entered are saved.
     </p>
-    <div class="form-grid single">
-      <div class="form-group">
-        <label class="form-label">Total Revenue Raised ($)</label>
-        <input type="number" class="form-input" id="ecRevenue" placeholder="0.00" step="0.01" min="0">
-      </div>
-      <div class="form-group">
-        <label class="form-label">Final Notes <span style="font-size:11px;color:var(--gray);font-weight:400">optional</span></label>
-        <textarea class="form-input form-textarea" id="ecNotes" rows="3" placeholder="Any final thoughts, issues, or wins from the event..."></textarea>
-      </div>
-      <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:12px 14px;font-size:13px;color:#166534">
-        ✅ A <strong>Post-Event Reflection</strong> task will be automatically created for all active team members so everyone can share their thoughts and notes for next year.
-      </div>
+    <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:12px 14px;font-size:13px;color:#166534">
+      ✅ A <strong>Post-Event Reflection</strong> task has been created for all active team members so everyone can share their thoughts and notes for next year.
     </div>
     <div class="form-actions">
-      <button class="btn btn-outline" onclick="closeModal('eventCompleteModal')">Cancel</button>
-      <button class="btn btn-gold" onclick="confirmCompleteEvent()">Complete Event</button>
+      <button class="btn btn-gold" onclick="closeModal('eventCompleteModal')">Got it</button>
     </div>
-    <input type="hidden" id="ecEventName_hidden">
   </div>
 </div>
 
@@ -2651,7 +2639,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://grasse-apps-proxy.ed-53c.workers.dev";
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.10-DEV · Jul 04 2026";
+const BUILD_VERSION = "v6.11-DEV · Jul 04 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -4550,29 +4538,9 @@ async function saveEvent() {
   const editingId = document.getElementById("evEditingId").value;
   const newStatus = document.getElementById("evStatus").value || "Planning";
 
-  // Check if transitioning to Complete — intercept with completion modal
   const oldEv = editingId ? ALL_EVENTS_DATA.find(e => String(e.id) === String(editingId)) : null;
   const wasComplete = oldEv?.status === "Complete";
-  if (newStatus === "Complete" && !wasComplete) {
-    // Store pending save data and open completion modal
-    closeModal("eventModal");
-    document.getElementById("ecEventName").textContent = name;
-    document.getElementById("ecEventName_hidden").value = name;
-    document.getElementById("ecRevenue").value = document.getElementById("evRevenue").value || "";
-    document.getElementById("ecNotes").value = "";
-    // Store the full row in a temp global for confirmCompleteEvent to use
-    window._pendingCompleteEvent = {
-      editingId, name,
-      event_type:  document.getElementById("evEventType").value || null,
-      event_date:  document.getElementById("evDate").value || null,
-      event_time:  document.getElementById("evTime").value || null,
-      location:    document.getElementById("evLocation").value.trim() || null,
-      year:        document.getElementById("evYear").value.trim() || null,
-      details:     document.getElementById("evDetails").value.trim() || null,
-    };
-    openModal("eventCompleteModal");
-    return;
-  }
+  const justCompleted = newStatus === "Complete" && !wasComplete;
 
   const row = {
     name,
@@ -4585,7 +4553,14 @@ async function saveEvent() {
     details:        document.getElementById("evDetails").value.trim() || null,
     revenue_raised: parseFloat(document.getElementById("evRevenue").value) || null,
   };
-  await _doSaveEvent(editingId, name, row);
+
+  const ok = await _doSaveEvent(editingId, name, row);
+  if (ok && justCompleted) {
+    // Celebratory confirmation only — all data is already saved by this point
+    document.getElementById("ecEventName").textContent = name;
+    openModal("eventCompleteModal");
+    await generateReflectionTasks(name);
+  }
 }
 
 async function _doSaveEvent(editingId, name, row) {
@@ -4608,29 +4583,11 @@ async function _doSaveEvent(editingId, name, row) {
     populateEvYearFilter();
     if (CURRENT_EVENT_VIEW) { CURRENT_EVENT_VIEW = name; showEventDetail(name); }
     else renderEventsPage();
+    return true;
   } catch(e) {
     showToast("Error saving event: " + e.message, "error");
+    return false;
   }
-}
-
-async function confirmCompleteEvent() {
-  const pending = window._pendingCompleteEvent;
-  if (!pending) return;
-  const revenue = parseFloat(document.getElementById("ecRevenue").value) || null;
-  const notes = document.getElementById("ecNotes").value.trim();
-  const row = {
-    ...pending,
-    status: "Complete",
-    revenue_raised: revenue,
-    details: notes
-      ? ((pending.details ? pending.details + "\n\n" : "") + "Completion Notes: " + notes)
-      : pending.details,
-  };
-  await _doSaveEvent(pending.editingId, pending.name, row);
-  closeModal("eventCompleteModal");
-  window._pendingCompleteEvent = null;
-  // Auto-generate Post-Event Reflection tasks for all active users
-  await generateReflectionTasks(pending.name);
 }
 
 async function generateReflectionTasks(eventName) {
