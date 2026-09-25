@@ -2667,7 +2667,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://grasse-apps-proxy.ed-53c.workers.dev";
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.13-DEV · Aug 31 2026";
+const BUILD_VERSION = "v6.14-DEV · Aug 31 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -12661,13 +12661,13 @@ function buildGenerationPrompt(contentType, formData, brandBrain) {
 
 // ─── API Wrapper ──────────────────────────────────────────────────────────────
 
-async function sendToClaudeForContent(prompt) {
+async function sendToClaudeForContent(prompt, maxTokens = 1000) {
   const res = await workerCall({
     method:        'CLAUDE_API',
     appId:         APP_ID,
     claudeMethod:  'mybffGenerateContent',
     prompt:        prompt,
-    maxTokens:     1000,
+    maxTokens:     maxTokens,
   });
   if (res && res.error) throw new Error(res.error);
   if (res && res.content) return res.content;
@@ -12683,6 +12683,8 @@ function openAISequenceModal() {
   _aiSeq.accepted = new Set();
   document.getElementById('aiSeqResults').style.display = 'none';
   document.getElementById('aiSeqPostList').innerHTML = '';
+  const errBox = document.getElementById('aiSeqErrorBox');
+  if (errBox) errBox.style.display = 'none';
 
   // Populate ideas checklist
   const queuedIdeas = ALL_NL_IDEAS.filter(r => r.status === 'Queued');
@@ -12733,13 +12735,16 @@ async function generateMonthlySequence() {
   _aiSeq.selectedIdeaIds = selectedIdeaEls.map(cb => cb.dataset.id);
 
   const btn = document.getElementById('aiSeqGenerateBtn');
+  const errBox = document.getElementById('aiSeqErrorBox');
+  const errMsg = document.getElementById('aiSeqErrorMsg');
+  if (errBox) errBox.style.display = 'none'; // clear any previous error before trying again
   btn.disabled = true;
   btn.textContent = 'Generating…';
 
   try {
     const upcomingEvents = _getEventsForMonth(month, year);
     const prompt = buildSequencePrompt(month, year, focus, postingDays, upcomingEvents, selectedIdeas);
-    const result = await sendToClaudeForContent(prompt);
+    const result = await sendToClaudeForContent(prompt, 4000);
 
     let posts = [];
     try {
@@ -12747,8 +12752,8 @@ async function generateMonthlySequence() {
       posts = JSON.parse(cleaned);
       if (!Array.isArray(posts) || posts.length === 0) throw new Error('Empty array returned');
     } catch(parseErr) {
-      const preview = result ? result.substring(0, 300) : '(empty)';
-      showToast('Could not parse schedule response. Raw: ' + preview, 'error');
+      const preview = result ? result.substring(0, 500) : '(empty response — the Worker returned nothing)';
+      showAISeqError(`Could not parse the schedule the AI returned.\n\nParse error: ${parseErr.message}\n\nRaw response (first 500 chars):\n${preview}`);
       console.error('Sequence parse error:', parseErr.message);
       console.log('Raw response:', result);
       btn.disabled = false;
@@ -12762,11 +12767,23 @@ async function generateMonthlySequence() {
     document.getElementById('aiSeqResults').style.display = 'block';
 
   } catch (err) {
-    showToast('Sequence generation failed: ' + (err.message || 'Unknown error'));
+    console.error('Sequence generation error:', err);
+    showAISeqError((err.message || 'Unknown error') + (err.stack ? '\n\n' + err.stack.split('\n').slice(0,3).join('\n') : ''));
   } finally {
     btn.disabled = false;
     btn.textContent = 'Generate Schedule';
   }
+}
+
+function showAISeqError(message) {
+  const errBox = document.getElementById('aiSeqErrorBox');
+  const errMsg = document.getElementById('aiSeqErrorMsg');
+  if (errBox && errMsg) {
+    errMsg.textContent = message;
+    errBox.style.display = 'block';
+    errBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  showToast('Schedule generation failed — see details in the modal.', 'error');
 }
 
 function _getEventsForMonth(month, year) {
@@ -13580,6 +13597,11 @@ if (document.readyState === 'loading') {
       <div class="form-group" id="aiSeqIdeasSection" style="display:none">
         <label class="form-label">Post Ideas to Include <span style="font-weight:400;font-size:11px;color:var(--gray)">from your idea queue — check which ones to weave in</span></label>
         <div id="aiSeqIdeasList" style="border:1px solid var(--border);border-radius:6px;padding:8px 10px;background:#f9fafb;max-height:140px;overflow-y:auto;display:flex;flex-direction:column;gap:4px"></div>
+      </div>
+
+      <div id="aiSeqErrorBox" style="display:none;background:#fee2e2;border:1.5px solid #dc2626;border-radius:8px;padding:12px 14px;margin-top:1rem;font-size:13px;color:#991b1b">
+        <div style="font-weight:700;margin-bottom:4px">⚠️ Generation failed</div>
+        <div id="aiSeqErrorMsg" style="white-space:pre-wrap;word-break:break-word"></div>
       </div>
 
       <div style="display:flex;justify-content:flex-end;margin-top:1rem;">
