@@ -2667,7 +2667,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://grasse-apps-proxy.ed-53c.workers.dev";
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.14-DEV · Aug 31 2026";
+const BUILD_VERSION = "v6.15-DEV · Nov 01 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -11673,70 +11673,6 @@ function renderNLQueue() {
   const usedArt    = ALL_NL_ARTICLES.filter(r => r.status !== "Queued");
 
   container.innerHTML = `
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px">
-
-      <!-- Q&A Bank -->
-      <div>
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
-          <div style="font-weight:700;font-size:16px">💬 Q&amp;A Bank</div>
-          <button class="btn btn-gold btn-sm" onclick="openNLQAModal()">+ Add Q&amp;A</button>
-        </div>
-        ${queuedQA.length === 0 ? `<div style="font-size:13px;color:var(--gray);padding:12px 0">No Q&amp;As queued.</div>` : ""}
-        ${queuedQA.map(q => `
-          <div class="card" style="margin-bottom:10px;padding:12px 14px">
-            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
-              <div>
-                <div style="font-weight:600;font-size:14px">${esc(q.person_name)}</div>
-                <div style="font-size:11px;color:var(--gray);margin-top:2px">
-                  ${q.qa_pairs ? JSON.parse(q.qa_pairs).length : "?"} Q&amp;A pairs · Added ${fmtDate(q.created_at?.split("T")[0])}
-                </div>
-                <span style="background:#d1fae5;color:#065f46;font-size:10px;padding:1px 8px;border-radius:20px;font-weight:700;margin-top:4px;display:inline-block">QUEUED</span>
-              </div>
-              <div style="display:flex;gap:6px;flex-shrink:0">
-                <button class="btn btn-outline btn-sm" onclick="openNLQAModal('${esc(q.id)}')">✎</button>
-                <button class="btn btn-sm" style="background:#fee2e2;color:#991b1b" onclick="deleteNLQA('${esc(q.id)}')">✕</button>
-              </div>
-            </div>
-          </div>`).join("")}
-        ${usedQA.length ? `<div style="font-size:12px;color:var(--gray);margin-top:8px;font-weight:600">${usedQA.length} used</div>` : ""}
-      </div>
-
-      <!-- Article Bank -->
-      <div>
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
-          <div style="font-weight:700;font-size:16px">📰 Article Bank</div>
-          <button class="btn btn-gold btn-sm" onclick="openNLArticleModal()">+ Add Article</button>
-        </div>
-        ${queuedArt.length === 0 ? `<div style="font-size:13px;color:var(--gray);padding:12px 0">No articles queued.</div>` : ""}
-        ${queuedArt.map(a => `
-          <div class="card" style="margin-bottom:10px;padding:12px 14px">
-            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
-              <div style="flex:1;min-width:0">
-                <div style="font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.title)}</div>
-                <a href="${esc(a.url)}" target="_blank" style="font-size:11px;color:var(--navy)">${esc(a.url?.substring(0,50))}${(a.url?.length||0)>50?"…":""}</a>
-                ${a.notes ? `<div style="font-size:12px;color:var(--gray);margin-top:2px">${esc(a.notes)}</div>` : ""}
-                <span style="background:#d1fae5;color:#065f46;font-size:10px;padding:1px 8px;border-radius:20px;font-weight:700;margin-top:4px;display:inline-block">QUEUED</span>
-              </div>
-              <div style="display:flex;gap:6px;flex-shrink:0">
-                <button class="btn btn-outline btn-sm" onclick="openNLArticleModal('${esc(a.id)}')">✎</button>
-                <button class="btn btn-sm" style="background:#fee2e2;color:#991b1b" onclick="deleteNLArticle('${esc(a.id)}')">✕</button>
-              </div>
-            </div>
-          </div>`).join("")}
-        ${usedArt.length ? `<div style="font-size:12px;color:var(--gray);margin-top:8px;font-weight:600">${usedArt.length} used</div>` : ""}
-      </div>
-
-    </div>
-
-    ${queuedQA.length < 2 ? `<div style="margin-top:20px;padding:10px 14px;background:#fff3cd;border:1px solid #f59e0b;border-radius:8px;font-size:13px;color:#92400e">
-      ⚠️ <strong>Queue running low:</strong> Only ${queuedQA.length} Q&amp;A${queuedQA.length!==1?"s":""} queued.
-    </div>` : ""}
-    ${queuedArt.length < 2 ? `<div style="margin-top:10px;padding:10px 14px;background:#fff3cd;border:1px solid #f59e0b;border-radius:8px;font-size:13px;color:#92400e">
-      ⚠️ <strong>Queue running low:</strong> Only ${queuedArt.length} article${queuedArt.length!==1?"s":""} queued.
-    </div>` : ""}
-  `;
-
-  container.innerHTML = `
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:24px">
 
       <!-- Q&A Bank -->
@@ -11757,10 +11693,14 @@ function renderNLQueue() {
                 <span style="background:#d1fae5;color:#065f46;font-size:10px;padding:1px 8px;border-radius:20px;font-weight:700;margin-top:4px;display:inline-block">QUEUED</span>
               </div>
               <div style="display:flex;gap:6px;flex-shrink:0">
+                <button class="btn btn-gold btn-sm" title="Copy selected Q&amp;As to paste into the newsletter" data-id="${esc(q.id)}" onclick="copyNLQA(this.dataset.id)">📋 Copy</button>
                 <button class="btn btn-outline btn-sm" onclick="openNLQAModal('${esc(q.id)}')">✎</button>
                 <button class="btn btn-sm" style="background:#fee2e2;color:#991b1b" onclick="deleteNLQA('${esc(q.id)}')">✕</button>
               </div>
             </div>
+            <details style="margin-top:8px"><summary style="font-size:12px;color:var(--navy);cursor:pointer;font-weight:600">View answers</summary>
+              <div style="margin-top:8px;font-size:13px;line-height:1.5;user-select:text">${nlQAPairsForCopy(q).map(p => `<div style="margin-bottom:8px"><strong>${esc(p.q)}</strong><br>${esc(p.a)}</div>`).join("")}</div>
+            </details>
           </div>`).join("")}
         ${usedQA.length ? `<div style="font-size:12px;color:var(--gray);margin-top:8px;font-weight:600">${usedQA.length} used</div>` : ""}
       </div>
@@ -11799,6 +11739,44 @@ function renderNLQueue() {
       ⚠️ <strong>Queue running low:</strong> Only ${queuedArt.length} article${queuedArt.length!==1?"s":""} queued.
     </div>` : ""}
   `;
+}
+
+// ── Copy Q&A for newsletter ───────────────────────────────
+// Returns the pairs marked "include" (falls back to all pairs if none are marked)
+function nlQAPairsForCopy(rec) {
+  let pairs = [];
+  try { pairs = typeof rec.qa_pairs === "string" ? JSON.parse(rec.qa_pairs) : (rec.qa_pairs || []); } catch(e) {}
+  const inc = pairs.filter(p => p.include);
+  return inc.length ? inc : pairs;
+}
+function copyTextToClipboard(text, okMsg) {
+  const fallback = () => {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch(e) {}
+    document.body.removeChild(ta);
+    showToast(ok ? okMsg : "Copy failed - open 'View answers' and select the text.", ok ? undefined : "error");
+  };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(() => showToast(okMsg)).catch(fallback);
+  } else fallback();
+}
+function nlQAToText(name, pairs) {
+  return (name ? name + "\n\n" : "") + pairs.map(p => p.q + "\n" + p.a).join("\n\n");
+}
+function copyNLQA(id) {
+  const rec = ALL_NL_QA.find(r => r.id === id);
+  if (!rec) return;
+  const pairs = nlQAPairsForCopy(rec);
+  if (!pairs.length) { showToast("No Q&As to copy.", "error"); return; }
+  copyTextToClipboard(nlQAToText(rec.person_name, pairs), "📋 " + pairs.length + " Q&As copied!");
+}
+function copyNLQAFromModal() {
+  const pairs = _nlQAPairs.filter(p => p.include);
+  if (!pairs.length) { showToast("Select at least one Q&A first.", "error"); return; }
+  copyTextToClipboard(nlQAToText(document.getElementById("nlQAPersonName").value.trim(), pairs), "📋 " + pairs.length + " Q&As copied!");
 }
 
 // ── Q&A Modal ─────────────────────────────────────────────
@@ -11863,6 +11841,7 @@ function renderNLQAPairs() {
     <div style="font-size:12px;color:var(--gray);margin-bottom:10px">
       Select which Q&amp;As to include. <strong>${selectedCount} of ${_nlQAPairs.length}</strong> selected
       (aim for 5 that fit the newsletter space — ~350 words total).
+      <button type="button" class="btn btn-gold btn-sm" style="margin-left:8px" onclick="copyNLQAFromModal()">📋 Copy selected</button>
     </div>
     ${_nlQAPairs.map((p, i) => {
       const wc = (p.q + " " + p.a).split(/\s+/).length;
