@@ -2665,9 +2665,9 @@ if ('serviceWorker' in navigator) {
 // CONFIG — Cloudflare Worker Proxy
 // No API keys in this file — all secrets live in Cloudflare
 // ═══════════════════════════════════════════════════════════
-const WORKER_URL = "https://grasse-apps-proxy.ed-53c.workers.dev";
+const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.15-DEV · Nov 01 2026";
+const BUILD_VERSION = "v6.16-DEV · Nov 06 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -8825,11 +8825,11 @@ async function saveAsset() {
       const pathCat = checkedCats[0] || "general";
       const filePath = `assets/${pathCat}/${assetId}.${ext}`;
       try {
-        const signResult = await workerCall({ method:"STORAGE_SIGN", appId:APP_ID, bucket:"mybff-content", filePath });
+        const signResult = await workerCall({ method:"STORAGE_SIGN_V2", appId:APP_ID, bucket:"mybff-content", filePath });
         if (!signResult?.uploadUrl) throw new Error("No upload URL");
         const uploadRes = await fetch(signResult.uploadUrl, {
-          method:"POST",
-          headers:{"Content-Type":f.type||"application/octet-stream","apikey":signResult.serviceKey,"Authorization":"Bearer "+signResult.serviceKey,"x-upsert":"true"},
+          method:"PUT",
+          headers:{"Content-Type":f.type||"application/octet-stream"},
           body:f
         });
         if (!uploadRes.ok) throw new Error("Upload failed: " + await uploadRes.text());
@@ -8857,24 +8857,21 @@ async function saveAsset() {
   showToast("⏳ Uploading…");
   try {
     const signResult = await workerCall({
-      method: "STORAGE_SIGN",
+      method: "STORAGE_SIGN_V2",
       appId: APP_ID,
       bucket: "mybff-content",
       filePath
     });
-    console.log("[saveAsset] Sign result:", signResult);
-    if (!signResult?.signedUrl && !signResult?.publicUrl) {
+    console.log("[saveAsset] Sign result received:", !!signResult?.uploadUrl);
+    if (!signResult?.uploadUrl || !signResult?.publicUrl) {
       throw new Error("Could not get upload URL: " + JSON.stringify(signResult));
     }
     let publicUrl = signResult.publicUrl;
-    if (signResult.uploadUrl && signResult.serviceKey) {
+    if (signResult.uploadUrl) {
       const uploadRes = await fetch(signResult.uploadUrl, {
-        method: "POST",
+        method: "PUT",
         headers: {
-          "Content-Type": file.type || "application/octet-stream",
-          "apikey": signResult.serviceKey,
-          "Authorization": "Bearer " + signResult.serviceKey,
-          "x-upsert": "true"
+          "Content-Type": file.type || "application/octet-stream"
         },
         body: file
       });
@@ -10170,7 +10167,7 @@ async function saveLibraryItemToAsset() {
       fileType = cached.mediaType || fileType;
 
       const signResult = await workerCall({
-        method: "STORAGE_SIGN",
+        method: "STORAGE_SIGN_V2",
         appId: APP_ID,
         bucket: "mybff-content",
         filePath
@@ -10185,12 +10182,9 @@ async function saveLibraryItemToAsset() {
       fileSize = blob.size;
 
       const uploadRes = await fetch(signResult.uploadUrl, {
-        method: "POST",
+        method: "PUT",
         headers: {
-          "Content-Type": fileType,
-          "apikey": signResult.serviceKey,
-          "Authorization": "Bearer " + signResult.serviceKey,
-          "x-upsert": "true"
+          "Content-Type": fileType
         },
         body: blob
       });
