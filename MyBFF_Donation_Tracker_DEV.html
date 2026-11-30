@@ -445,6 +445,7 @@ if ('serviceWorker' in navigator) {
     <button class="nav-tab marketing-tab" onclick="showPage('marketing')" style="display:none">Marketing <span id="mktgBadge" style="display:none;background:#dc2626;color:white;border-radius:9999px;font-size:10px;font-weight:700;padding:1px 6px;margin-left:4px"></span></button>
     <button class="nav-tab admin-only" onclick="showPage('admin')" style="display:none">Admin</button>
     <button class="nav-tab" onclick="showPage('links')" id="navLinksTab">&#127758; MyBFF Sites</button>
+    <button class="nav-tab" onclick="showPage('help')" id="navHelpTab">FAQ</button>
   </nav></div>
   <main>
 
@@ -1637,7 +1638,7 @@ if ('serviceWorker' in navigator) {
       </div>
       <div class="form-group">
         <label class="form-label">Password</label>
-        <input type="text" class="form-input" id="uPassword">
+        <input type="text" class="form-input" id="uPassword" placeholder="At least 8 characters">
       </div>
       <div class="form-group">
         <label class="form-label">Role</label>
@@ -1677,7 +1678,7 @@ if ('serviceWorker' in navigator) {
       </div>
       <div class="form-group">
         <label class="form-label">New Password <span style="color:var(--gray);font-weight:400">(leave blank to keep current)</span></label>
-        <input type="text" class="form-input" id="editUserPassword" placeholder="Enter new password or leave blank">
+        <input type="text" class="form-input" id="editUserPassword" placeholder="New password (8+ characters) or leave blank">
       </div>
       <div class="form-group">
         <label class="form-label">Role</label>
@@ -2667,20 +2668,51 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.17-DEV · Nov 29 2026";
+const BUILD_VERSION = "v6.18-DEV · Nov 29 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
 // ═══════════════════════════════════════════════════════════
+// Signed login token from the Worker (kept for this browser tab only)
+let sessionToken = null;
+function setSession(tok) {
+  sessionToken = tok || null;
+  if (tok) sessionStorage.setItem("bff_token", tok);
+  else sessionStorage.removeItem("bff_token");
+}
+
+// Send the person back to the sign-in screen (expired session, sign-out, etc.)
+function forceLogin(msg) {
+  if (_refreshTimer) { clearInterval(_refreshTimer); _refreshTimer = null; }
+  setSession(null);
+  sessionStorage.removeItem("bff_user");
+  currentUser = null;
+  document.getElementById("appShell").style.display = "none";
+  document.getElementById("loginScreen").style.display = "flex";
+  document.getElementById("loginError").textContent = msg || "";
+}
+
+function userFromServer(u) {
+  return { username: u.username, role: u.role, displayName: u.displayName || u.username, email: u.email || "", phone: u.phone || "" };
+}
+
 async function workerCall(payload) {
   const r = await fetch(WORKER_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ appId: APP_ID, ...payload })
+    body: JSON.stringify({ appId: APP_ID, ...payload, token: sessionToken })
   });
   if (!r.ok) {
-    const e = await r.text();
-    throw new Error(`Worker error (${r.status}): ${e}`);
+    const raw = await r.text();
+    let msg = raw;
+    try { msg = JSON.parse(raw).error || raw; } catch (e) { /* not JSON — use the raw text */ }
+    // Expired / invalid session (but not a failed sign-in attempt): back to the login screen
+    if (r.status === 401 && payload.method !== "LOGIN" && currentUser) {
+      forceLogin("Your session expired — please sign in again.");
+    }
+    const err = new Error(msg);
+    err.status = r.status;
+    throw err;
   }
   return r.json();
 }
@@ -2797,12 +2829,25 @@ let EVENT_DATES = {};
 // ═══════════════════════════════════════════════════════════
 // INIT
 // ═══════════════════════════════════════════════════════════
-window.onload = function() {
+window.onload = async function() {
   document.getElementById("buildStamp").textContent = "Build: " + BUILD_VERSION;
   const saved = sessionStorage.getItem("bff_user");
-  if (saved) {
-    currentUser = JSON.parse(saved);
-    launchApp();
+  const tok = sessionStorage.getItem("bff_token");
+  if (saved && tok) {
+    try {
+      currentUser = JSON.parse(saved);
+      sessionToken = tok;
+      // Confirm the token is still good and pick up the current role
+      const res = await workerCall({ method: "SESSION" });
+      currentUser = userFromServer(res.user);
+      sessionStorage.setItem("bff_user", JSON.stringify(currentUser));
+      launchApp();
+    } catch (e) {
+      console.error("session restore:", e);
+      if (currentUser) forceLogin("Could not reconnect — please sign in again.");
+    }
+  } else if (saved) {
+    sessionStorage.removeItem("bff_user");   // old build's login without a token
   }
 };
 
@@ -2815,21 +2860,16 @@ async function doLogin() {
   if (!u || !p) { document.getElementById("loginError").textContent = "Please enter username and password."; return; }
   document.getElementById("loginError").textContent = "Signing in…";
   try {
-    const rows = await sbGet("MyBFFUsers", `username=eq.${encodeURIComponent(u)}&password=eq.${encodeURIComponent(p)}`);
-    if (rows && rows.length > 0) {
-      const row = rows[0];
-      const rawRole = (row.role || "member").toLowerCase();
-      const normRole = rawRole === "standard" ? "member" : rawRole;
-      currentUser = { username: row.username, role: normRole, displayName: row.display_name || row.username, email: row.email || "", phone: row.phone || "" };
-      sessionStorage.setItem("bff_user", JSON.stringify(currentUser));
-      document.getElementById("loginError").textContent = "";
-      launchApp();
-    } else {
-      document.getElementById("loginError").textContent = "Invalid username or password.";
-    }
+    const res = await workerCall({ method: "LOGIN", username: u, password: p });
+    setSession(res.token);
+    currentUser = userFromServer(res.user);
+    sessionStorage.setItem("bff_user", JSON.stringify(currentUser));
+    document.getElementById("loginError").textContent = "";
+    launchApp();
   } catch(e) {
-    document.getElementById("loginError").textContent = "Connection error. Check your Supabase configuration.";
     console.error(e);
+    document.getElementById("loginError").textContent =
+      (e.status === 401 || e.status === 429) ? e.message : "Could not sign in: " + e.message;
   }
 }
 
@@ -2843,10 +2883,7 @@ function handleLoginSubmit(e) {
 }
 
 function doLogout() {
-  sessionStorage.removeItem("bff_user");
-  currentUser = null;
-  document.getElementById("appShell").style.display = "none";
-  document.getElementById("loginScreen").style.display = "flex";
+  forceLogin("");
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -3083,7 +3120,7 @@ async function loadUsers() {
       const displayName = last ? `${first} ${last}` : first;
       return {
         username: r.username, role: r.role || "member",
-        displayName, firstName: first, lastName: last, _password: r.password,
+        displayName, firstName: first, lastName: last,
         email: r.email || "", phone: r.phone || ""
       };
     });
@@ -5402,17 +5439,13 @@ async function saveEditUser() {
   const newPassword = document.getElementById("editUserPassword").value.trim();
   const newRole = document.getElementById("editUserRole").value;
   if (!oldUsername || !newUsername) return;
+  if (newPassword && newPassword.length < 8) { showToast("Password must be at least 8 characters.", "error"); return; }
   try {
-    if (newUsername !== oldUsername) {
-      const existing = APP_USERS.find(x => x.username === oldUsername);
-      const newRow = { username: newUsername, display_name: displayName, first_name: firstName, last_name: lastName, role: newRole, password: newPassword || existing?._password || "" };
-      await sbInsert("MyBFFUsers", newRow);
-      await sbDelete("MyBFFUsers", oldUsername, "username");
-    } else {
-      const row = { display_name: displayName, first_name: firstName, role: newRole, last_name: lastName };
-      if (newPassword) row.password = newPassword;
-      await sbUpdate("MyBFFUsers", oldUsername, row, "username");
-    }
+    const fields = { first_name: firstName, last_name: lastName, role: newRole };
+    if (newUsername !== oldUsername) fields.new_username = newUsername;
+    if (newPassword) fields.new_password = newPassword;
+    const res = await workerCall({ method: "USER_UPDATE", username: oldUsername, fields });
+    if (res.token) setSession(res.token);   // you edited your own account — keep your session
     const idx = APP_USERS.findIndex(x => x.username === oldUsername);
     if (idx >= 0) APP_USERS[idx] = { ...APP_USERS[idx], username: newUsername, displayName, role: newRole, lastName };
     if (currentUser?.username === oldUsername) {
@@ -5622,9 +5655,10 @@ async function saveUser() {
   const lastName = document.getElementById("uLastName").value.trim();
   const role = document.getElementById("uRole").value;
   if (!un || !pw || !firstName) { showToast("First name, username and password required.", "error"); return; }
+  if (pw.length < 8) { showToast("Password must be at least 8 characters.", "error"); return; }
   const displayName = lastName ? `${firstName} ${lastName}` : firstName;
   try {
-    await sbInsert("MyBFFUsers", { username: un, password: pw, role, display_name: displayName, first_name: firstName, last_name: lastName });
+    await workerCall({ method: "USER_ADD", username: un, password: pw, role, first_name: firstName, last_name: lastName });
     APP_USERS.push({ username: un, role, displayName, firstName, lastName });
     closeModal("userModal");
     showToast("User added!", "success");
@@ -5745,6 +5779,7 @@ function showPage(name) {
   }
   else if (name === "grants") renderGrantsPage();
   else if (name === "dashboard") renderDashboard();
+  else if (name === "help") renderHelp();
 }
 
 // Called from dashboard cards — also activates nav tab
@@ -10628,16 +10663,16 @@ const HELP_DATA = [
     icon: "👤",
     items: [
       {
-        q: "What are the two user roles?",
-        a: `<strong>Admin</strong> users (Ed and Kris) have full access including deleting records, managing users, adding events, managing pickup people, merging vendor names, and setting event dates. <strong>Standard</strong> users can add and edit donations and vendor details, view all data, and export reports — but cannot delete records or access the Admin panel.`
+        q: "What are the user roles?",
+        a: `There are four roles, and each one can do everything the roles below it can. <strong>Member</strong> can view everything and work with tasks. <strong>Contributor</strong> can also add and edit donations, vendors, pickups, grants and assets, and use the AI tools. <strong>Editor</strong> can also manage events and marketing content. <strong>Admin</strong> has full access, including the Admin panel, managing users, and deleting events, grants and assets.`
       },
       {
         q: "How do I add a new user?",
-        a: `Click the <strong>Admin</strong> tab, find the Users section, and click <strong>+ Add User</strong>. Enter a display name, username (first + last name, lowercase, no spaces), password, and role. Click Add User.`
+        a: `Click the <strong>Admin</strong> tab, find the Users section, and click <strong>+ Add User</strong>. Enter a display name, username (first + last name, lowercase, no spaces), a password of at least 8 characters, and role. Click Add User.`
       },
       {
         q: "How do I change a user's password or role?",
-        a: `Click the <strong>Admin</strong> tab, find the user in the Users table, and click <strong>Edit</strong>. Enter a new password (leave blank to keep the current one) and change the role if needed. Click Save Changes.`
+        a: `Click the <strong>Admin</strong> tab, find the user in the Users table, and click <strong>Edit</strong>. Enter a new password (at least 8 characters — leave blank to keep the current one) and change the role if needed. Click Save Changes. This is also how to unlock someone who has been locked out after too many wrong passwords.`
       },
       {
         q: "How do I remove a user?",
