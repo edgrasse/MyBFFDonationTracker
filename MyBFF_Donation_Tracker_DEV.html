@@ -1634,11 +1634,11 @@ if ('serviceWorker' in navigator) {
       </div>
       <div class="form-group">
         <label class="form-label">Username</label>
-        <input type="text" class="form-input" id="uUsername" placeholder="e.g. krisgrasse">
+        <input type="text" class="form-input" id="uUsername" placeholder="e.g. krisgrasse" autocomplete="off">
       </div>
       <div class="form-group">
         <label class="form-label">Password</label>
-        <input type="text" class="form-input" id="uPassword" placeholder="At least 8 characters">
+        <input type="text" class="form-input" id="uPassword" placeholder="At least 8 characters" autocomplete="new-password">
       </div>
       <div class="form-group">
         <label class="form-label">Role</label>
@@ -1678,7 +1678,7 @@ if ('serviceWorker' in navigator) {
       </div>
       <div class="form-group">
         <label class="form-label">New Password <span style="color:var(--gray);font-weight:400">(leave blank to keep current)</span></label>
-        <input type="text" class="form-input" id="editUserPassword" placeholder="New password (8+ characters) or leave blank">
+        <input type="text" class="form-input" id="editUserPassword" placeholder="New password (8+ characters) or leave blank" autocomplete="new-password">
       </div>
       <div class="form-group">
         <label class="form-label">Role</label>
@@ -2668,7 +2668,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.18-DEV · Nov 29 2026";
+const BUILD_VERSION = "v6.20-DEV · Nov 29 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -2774,8 +2774,17 @@ let ALL_TASK_NOTES = [];
 let editingTaskId = null;
 let editingTemplateId = null;
 
+// Record IDs: 128 random bits as 32 hex characters (crypto-strength, no dashes so it is safe in file names and HTML)
 function genId() {
-  return Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 6);
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  return Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
+}
+
+// Report a background failure: always log; optionally tell the person
+function logFail(what, e, notify) {
+  console.error(what + ":", e);
+  if (notify) showToast(`${what} failed: ${e && e.message ? e.message : e}`, "error");
 }
 
 function esc(s) {
@@ -5619,8 +5628,15 @@ async function renderAdminPickups() {
   } catch(e) { el.innerHTML = "<div style='color:var(--red);font-size:13px'>Error loading pickup people.</div>"; }
 }
 
-function openUserModal() { openModal("userModal"); }
-function openPickupModal() { openModal("pickupModal"); }
+function openUserModal() {
+  ["uFirstName","uLastName","uUsername","uPassword"].forEach(id => { document.getElementById(id).value = ""; });
+  document.getElementById("uRole").value = "member";
+  openModal("userModal");
+}
+function openPickupModal() {
+  ["pkName","pkPhone","pkEmail"].forEach(id => { document.getElementById(id).value = ""; });
+  openModal("pickupModal");
+}
 
 function openMyInfoModal() {
   if (!currentUser) return;
@@ -5660,6 +5676,7 @@ async function saveUser() {
   try {
     await workerCall({ method: "USER_ADD", username: un, password: pw, role, first_name: firstName, last_name: lastName });
     APP_USERS.push({ username: un, role, displayName, firstName, lastName });
+    document.getElementById("uPassword").value = "";
     closeModal("userModal");
     showToast("User added!", "success");
     renderAdminUsers();
@@ -6167,7 +6184,8 @@ function openGrantRequestModal(grantId) {
   document.getElementById("grantReqLocationRow").style.display = g?.allows_multiple ? "" : "none";
   ["grantReqLocation","grantReqUrl","grantReqDate","grantReqDeadline","grantReqYear","grantReqNotes",
    "grantReqAwarded","grantReqAwardDate","grantReqPeriodStart","grantReqPeriodEnd",
-   "grantReqRestriction","grantReqReportDate","grantReqRenewalDate"].forEach(id => {
+   "grantReqRestriction","grantReqReportDate","grantReqRenewalDate",
+   "grantReqAmount","grantReqDeclineReason","grantReqDeclineDate"].forEach(id => {
     const el = document.getElementById(id); if(el) el.value = "";
   });
   document.getElementById("grantReqYear").value = new Date().getFullYear();
@@ -6178,7 +6196,7 @@ function openGrantRequestModal(grantId) {
   document.getElementById("grantReqEventRow").style.display = "none";
   document.getElementById("grantReqEvent").innerHTML = `<option value="">— Select event —</option>` +
     ALL_EVENTS_DATA.map(e => `<option value="${esc(e.name)}">${esc(e.name)}</option>`).join("");
-  ["grantReqRestricted","grantReqReportReq","grantReqRenewable"].forEach(id => {
+  ["grantReqRestricted","grantReqReportReq","grantReqRenewable","grantReqMayReapply"].forEach(id => {
     const el = document.getElementById(id); if(el) el.checked = false;
   });
   ["grantReqRestrictionRow","grantReqReportRow","grantReqRenewalRow"].forEach(id => {
@@ -8065,7 +8083,7 @@ async function submitForReview(contentId) {
     const exists = ALL_CONTENT_REVIEWERS.find(r => r.content_id === contentId && r.reviewer === rev);
     if (!exists) {
       const row = { id: genId(), content_id: contentId, reviewer: rev, status: "pending", reviewed_at: null };
-      try { await sbInsert("MyBFFContentReviewers", row); ALL_CONTENT_REVIEWERS.push(row); } catch(e) {}
+      try { await sbInsert("MyBFFContentReviewers", row); ALL_CONTENT_REVIEWERS.push(row); } catch(e) { logFail("Adding reviewer " + rev, e, true); }
     }
   }
   await updateContentStatus(contentId, "In Review");
@@ -8077,13 +8095,13 @@ async function resubmitContent(contentId) {
   const now = new Date().toISOString();
   const newVersion = (c.version||1) + 1;
   for (const r of ALL_CONTENT_REVIEWERS.filter(x => x.content_id === contentId)) {
-    try { await sbUpdateWhere("MyBFFContentReviewers","id",r.id,{status:"pending",action:null,reviewed_at:null}); r.status="pending"; r.action=null; } catch(e) {}
+    try { await sbUpdateWhere("MyBFFContentReviewers","id",r.id,{status:"pending",action:null,reviewed_at:null}); r.status="pending"; r.action=null; } catch(e) { logFail("Resetting reviewer " + r.reviewer, e, true); }
   }
   await sbUpdate("MyBFFContent", contentId, { status:"In Review", version:newVersion, updated_at:now }, "id");
   const idx = ALL_CONTENT.findIndex(x => x.id === contentId);
   if (idx >= 0) ALL_CONTENT[idx] = { ...ALL_CONTENT[idx], status:"In Review", version:newVersion };
   const cr = { id:genId(), content_id:contentId, author:currentUser?.displayName||"", comment:`Updated and resubmitted for review (v${newVersion}).`, action:"comment", created_at:now };
-  try { await sbInsert("MyBFFContentComments",cr); ALL_CONTENT_COMMENTS.push(cr); } catch(e) {}
+  try { await sbInsert("MyBFFContentComments",cr); ALL_CONTENT_COMMENTS.push(cr); } catch(e) { logFail("Saving resubmit comment", e, true); }
   closeModal("contentDetailModal");
   showToast(`↻ Resubmitted as v${newVersion}`);
   renderMarketing();
@@ -8446,7 +8464,7 @@ async function saveNewContent(type, status) {
     if (status === "In Review") {
       for (const rev of (checkedReviewers.split(",").map(r=>r.trim()).filter(Boolean))) {
         const rRow = { id: genId(), content_id: row.id, reviewer: rev, status: "pending", reviewed_at: null };
-        try { await sbInsert("MyBFFContentReviewers", rRow); ALL_CONTENT_REVIEWERS.push(rRow); } catch(e) {}
+        try { await sbInsert("MyBFFContentReviewers", rRow); ALL_CONTENT_REVIEWERS.push(rRow); } catch(e) { logFail("Adding reviewer", e, true); }
       }
     }
     showToast(status === "Draft" ? "Saved as draft!" : "Submitted for review!");
@@ -8536,12 +8554,12 @@ async function saveContent(status) {
       for (const rev of newReviewerList) {
         if (!existingNames.includes(rev)) {
           const rRow = { id:genId(), content_id:editingId, reviewer:rev, status:"pending", action:null, reviewed_at:null };
-          try { await sbInsert("MyBFFContentReviewers",rRow); ALL_CONTENT_REVIEWERS.push(rRow); } catch(e) {}
+          try { await sbInsert("MyBFFContentReviewers",rRow); ALL_CONTENT_REVIEWERS.push(rRow); } catch(e) { logFail("Adding reviewer", e, true); }
         }
       }
       for (const r of existing) {
         if (!newReviewerList.includes(r.reviewer) && r.status==="pending") {
-          try { await sbDelete("MyBFFContentReviewers",r.id,"id"); } catch(e) {}
+          try { await sbDelete("MyBFFContentReviewers",r.id,"id"); } catch(e) { logFail("Removing reviewer", e, true); }
           ALL_CONTENT_REVIEWERS.splice(ALL_CONTENT_REVIEWERS.indexOf(r),1);
         }
       }
@@ -8554,7 +8572,7 @@ async function saveContent(status) {
       if (status === "In Review") {
         for (const rev of (row.reviewers.split(",").map(r=>r.trim()).filter(Boolean))) {
           const rRow = { id:genId(), content_id:row.id, reviewer:rev, status:"pending", reviewed_at:null };
-          try { await sbInsert("MyBFFContentReviewers",rRow); ALL_CONTENT_REVIEWERS.push(rRow); } catch(e) {}
+          try { await sbInsert("MyBFFContentReviewers",rRow); ALL_CONTENT_REVIEWERS.push(rRow); } catch(e) { logFail("Adding reviewer", e, true); }
         }
       }
     }
@@ -8682,6 +8700,8 @@ function openAssetUploadModal() {
   document.getElementById("assetFilePreview").textContent = "";
   document.getElementById("assetForAI").checked = false;
   document.getElementById("assetFolderTop").value = "General";
+  document.getElementById("assetFolderEvent").selectedIndex = 0;
+  document.getElementById("assetFolderYear").selectedIndex = 0;
   document.getElementById("assetFolderEventRow").style.display = "none";
   document.getElementById("assetFolderYearRow").style.display = "none";
   document.getElementById("assetEventRow").style.display = "none";
@@ -8892,7 +8912,13 @@ async function saveAsset() {
 async function deleteAsset(id) {
   if (!confirm("Delete this asset? This cannot be undone.")) return;
   try {
+    const asset = ALL_ASSETS.find(a => a.id === id);
     await sbDelete("MyBFFAssets", id, "id");
+    // Also remove the stored file (only files this app uploaded under assets/). A failure here never blocks the delete.
+    if (asset && typeof asset.file_path === "string" && asset.file_path.startsWith("assets/")) {
+      workerCall({ method: "STORAGE_DELETE", bucket: "mybff-content", filePath: asset.file_path })
+        .catch(err => console.warn("Stored file not removed:", err));
+    }
     ALL_ASSETS = ALL_ASSETS.filter(a => a.id !== id);
     AI_FILE_CACHE.delete(id);
     showToast("Asset deleted.");
@@ -9522,7 +9548,7 @@ async function saveAISettings() {
     for (const field of trackFields) {
       if (row[field] && row[field] !== oldConfig[field]) {
         const histRow = { id: genId(), field_name: field, old_value: oldConfig[field]||null, new_value: row[field], changed_by: myName, changed_at: now, source_name: "Manual edit", confidence: "High" };
-        try { await sbInsert("MyBFFAIHistory", histRow); AI_VERSION_HISTORY.unshift(histRow); } catch(e) {}
+        try { await sbInsert("MyBFFAIHistory", histRow); AI_VERSION_HISTORY.unshift(histRow); } catch(e) { logFail("Saving AI version history", e, false); }
       }
     }
     AI_CONFIG = row;
@@ -10010,7 +10036,7 @@ async function approveSuggestion(i) {
     const histRow = { id: genId(), field_name: dbField + (dbField !== s.field ? " (from: "+s.field+")" : ""), old_value: oldVal, new_value: val,
       changed_by: myName, changed_at: now,
       source_name: window._aiIntakeSource || "AI Analysis", confidence: s.confidence };
-    try { await sbInsert("MyBFFAIHistory", histRow); AI_VERSION_HISTORY.unshift(histRow); } catch(e) {}
+    try { await sbInsert("MyBFFAIHistory", histRow); AI_VERSION_HISTORY.unshift(histRow); } catch(e) { logFail("Saving AI version history", e, false); }
     // Mark as approved — update row in place without re-rendering the whole modal
     (window._aiApproved = window._aiApproved || new Set()).add(i);
     const row = document.getElementById("intake-row-"+i);
@@ -11589,7 +11615,7 @@ async function markContentUsed() {
         created_by: currentUser?.displayName || "",
         created_at: new Date().toISOString()
       };
-      try { await sbInsert("MyBFFAssets", assetRow); ALL_ASSETS.unshift(assetRow); } catch(e) {}
+      try { await sbInsert("MyBFFAssets", assetRow); ALL_ASSETS.unshift(assetRow); } catch(e) { logFail("Adding post to asset library", e, true); }
     }
 
     closeModal("markUsedModal");
@@ -11708,7 +11734,7 @@ function renderNLQueue() {
 // Returns the pairs marked "include" (falls back to all pairs if none are marked)
 function nlQAPairsForCopy(rec) {
   let pairs = [];
-  try { pairs = typeof rec.qa_pairs === "string" ? JSON.parse(rec.qa_pairs) : (rec.qa_pairs || []); } catch(e) {}
+  try { pairs = typeof rec.qa_pairs === "string" ? JSON.parse(rec.qa_pairs) : (rec.qa_pairs || []); } catch(e) { console.warn("qa_pairs is not valid JSON; showing none:", e); }
   const inc = pairs.filter(p => p.include);
   return inc.length ? inc : pairs;
 }
@@ -11718,7 +11744,7 @@ function copyTextToClipboard(text, okMsg) {
     ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
     document.body.appendChild(ta); ta.select();
     let ok = false;
-    try { ok = document.execCommand("copy"); } catch(e) {}
+    try { ok = document.execCommand("copy"); } catch(e) { console.warn("Copy fallback failed:", e); }
     document.body.removeChild(ta);
     showToast(ok ? okMsg : "Copy failed - open 'View answers' and select the text.", ok ? undefined : "error");
   };
@@ -11761,7 +11787,7 @@ function openNLQAModal(id = null) {
       _nlQAPairs = JSON.parse(existing.qa_pairs);
       renderNLQAPairs();
       document.getElementById("nlQAPairsSection").style.display = "";
-    } catch(e) {}
+    } catch(e) { console.warn("Saved Q&A pairs could not be read:", e); }
   }
   openModal("nlQAModal");
 }
@@ -12401,7 +12427,7 @@ async function acceptContentDraft() {
       ALL_CONTENT.unshift(row);
       for (const rev of checkedRevs) {
         const rRow = { id: genId(), content_id: row.id, reviewer: rev, status: 'pending', reviewed_at: null };
-        try { await sbInsert('MyBFFContentReviewers', rRow); ALL_CONTENT_REVIEWERS.push(rRow); } catch(e) {}
+        try { await sbInsert('MyBFFContentReviewers', rRow); ALL_CONTENT_REVIEWERS.push(rRow); } catch(e) { logFail('Adding reviewer', e, true); }
       }
       closeModal('aiDraftPopup'); closeModal('aiGenerateModal');
       showToast(checkedRevs.length > 0 ? '✅ Sent for review!' : '✅ Saved as Draft!');
@@ -13082,7 +13108,7 @@ function loadQAFromQueue(id) {
 
   // Build Q&A text from selected pairs
   let pairs = [];
-  try { pairs = JSON.parse(qa.qa_pairs || '[]'); } catch(e) {}
+  try { pairs = JSON.parse(qa.qa_pairs || '[]'); } catch(e) { console.warn('qa_pairs is not valid JSON; showing none:', e); }
   const included = pairs.filter(p => p.include !== false);
 
   // Show preview
