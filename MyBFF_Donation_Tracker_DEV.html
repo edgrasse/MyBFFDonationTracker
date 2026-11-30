@@ -2667,7 +2667,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.16-DEV · Nov 06 2026";
+const BUILD_VERSION = "v6.17-DEV · Nov 29 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -2693,9 +2693,6 @@ async function sbInsert(table, row) {
   return workerCall({ method: "INSERT", table, data: row });
 }
 
-async function sbUpsert(table, row, onConflict) {
-  return workerCall({ method: "UPSERT", table, data: row, filters: onConflict || "" });
-}
 
 async function sbUpdate(table, id, row, idField) {
   return workerCall({ method: "UPDATE", table, data: row, idField: idField || "id", idValue: id });
@@ -2752,6 +2749,17 @@ function genId() {
 function esc(s) {
   if (s == null) return "";
   return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+
+// Local-time calendar date as YYYY-MM-DD (toISOString() gives the UTC date,
+// which is tomorrow's date after ~6 pm Central). Use these for all due-date logic.
+function localDateStr(d) {
+  d = d || new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+}
+// True when a YYYY-MM-DD date is strictly before today (local). A due date of today is NOT overdue.
+function isPastDate(dateStr) {
+  return !!dateStr && String(dateStr).slice(0,10) < localDateStr();
 }
 
 // Format any date string (ISO, YYYY-MM-DD, etc.) to "Apr 29, 2026"
@@ -3021,7 +3029,7 @@ async function loadDonationCategories() {
 }
 
 function populateEventTypeDropdowns() {
-  const opts = ALL_EVENT_TYPES.map(t => `<option value="${t.name}">${t.name}</option>`).join("");
+  const opts = ALL_EVENT_TYPES.map(t => `<option value="${esc(t.name)}">${esc(t.name)}</option>`).join("");
   const blank = `<option value="">— Select type —</option>`;
   // Template modal event type filter
   const tmplFilter = document.getElementById("tmplEventTypeFilter");
@@ -3047,7 +3055,7 @@ function populateEventTypeDropdowns() {
 }
 
 function populateDonCatDropdowns() {
-  const opts = ALL_DON_CATS.map(c => `<option value="${c.name}">${c.name}</option>`).join("");
+  const opts = ALL_DON_CATS.map(c => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join("");
   const blank = `<option value="">— Category —</option>`;
   const sel = document.getElementById("donCategory");
   if (sel) {
@@ -3057,13 +3065,6 @@ function populateDonCatDropdowns() {
   }
 } 
 // and if the assigned event_requested has a date it hasn't passed yet
-function isAvailable(d) {
-  if (d.granted !== "Yes") return false;
-  if (d.used_for && d.used_for.trim() !== "") return false;
-  // If event_requested has a future date set, it's still available
-  // If event_requested date has passed, still show as available (used_for is blank = not actually used)
-  return true;
-}
 
 async function loadPickups() {
   try {
@@ -3518,7 +3519,8 @@ async function doGenerateTasks() {
     return;
   }
 
-  const evDate = EVENT_DATES[evName] ? new Date(EVENT_DATES[evName]) : null;
+  // Parse the event date as local noon so subtracting days never shifts the calendar date
+  const evDate = EVENT_DATES[evName] ? new Date(String(EVENT_DATES[evName]).slice(0,10) + "T12:00:00") : null;
   const now = new Date().toISOString();
   const year = new Date().getFullYear();
 
@@ -3527,7 +3529,7 @@ async function doGenerateTasks() {
     if (evDate && tmpl.days_before != null) {
       const d = new Date(evDate);
       d.setDate(d.getDate() - Number(tmpl.days_before));
-      dueDate = d.toISOString().split("T")[0];
+      dueDate = localDateStr(d);
     }
     return {
       id:          genId(),
@@ -3562,17 +3564,16 @@ async function doGenerateTasks() {
 // ═══════════════════════════════════════════════════════════
 function populateEventDropdowns() {
   // Event type opts (short names from MyBFFEventTypes)
-  const typeOpts = ALL_EVENT_TYPES.map(t => `<option value="${t.name}">${t.name}</option>`).join("");
+  const typeOpts = ALL_EVENT_TYPES.map(t => `<option value="${esc(t.name)}">${esc(t.name)}</option>`).join("");
   // Full event instance opts (from MyBFFEvents)
   const instOpts = ALL_EVENTS_DATA.map(e => `<option value="${e.id}">${esc(e.name)}${e.year ? " ("+e.year+")" : ""}</option>`).join("");
   // Event name opts for filters (full event names)
-  const nameOpts = ALL_EVENTS.map(e => `<option value="${e}">${e}</option>`).join("");
 
   const allOpt  = `<option value="">All Events</option>`;
   const blankOpt = `<option value="">Select...</option>`;
 
   // Filter dropdowns in Donations and Reports tabs — use event TYPE names to match event_requested field
-  const typeFilterOpts = ALL_EVENT_TYPES.map(t => `<option value="${t.name}">${t.name}</option>`).join("");
+  const typeFilterOpts = ALL_EVENT_TYPES.map(t => `<option value="${esc(t.name)}">${esc(t.name)}</option>`).join("");
   ["donEvent","rptEvent"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.innerHTML = allOpt + typeFilterOpts;
@@ -3735,7 +3736,6 @@ function renderDashboardFollowUps() {
   const wrap = document.getElementById("dashFollowUpCardWrap");
   if (!card) return;
 
-  const today = new Date();
 
   const donItems = ALL_DONATIONS.filter(d => d.follow_up).map(d => ({
     kind: "DONATION", tagBg:"#fef3c7", tagFg:"#92400e",
@@ -3766,7 +3766,7 @@ function renderDashboardFollowUps() {
   if (subtitle) subtitle.textContent = `${all.length} item${all.length!==1?"s":""}`;
 
   const rows = all.slice(0, 4).map(item => {
-    const isPast = item.date && new Date(item.date) < today;
+    const isPast = isPastDate(item.date);
     const dateLabel = item.date ? `${isPast?"Overdue: ":"Due: "}${fmtDate(item.date)}` : "No date";
     return `<div onclick="${item.onclick}" style="display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid var(--border);cursor:pointer" onmouseover="this.style.background='#faf9f6'" onmouseout="this.style.background=''">
       <span style="background:${item.tagBg};color:${item.tagFg};font-size:9px;padding:2px 6px;border-radius:20px;font-weight:700;white-space:nowrap;flex-shrink:0">${item.kind}</span>
@@ -3964,7 +3964,6 @@ function renderDashboardMarketingCard() {
 
 function updateActionSummary() {
   const myName = currentUser?.displayName || "";
-  const today  = new Date();
 
   // Tasks assigned to me that are open (handles comma-separated assignees)
   const myTasks = ALL_TASKS.filter(t => {
@@ -4042,7 +4041,6 @@ function renderFollowUpBanner(config) {
 
 function renderDonFollowUpBanner() {
   const myName = currentUser?.displayName || "";
-  const today  = new Date();
   renderFollowUpBanner({
     bannerId: "donFollowUpBanner",
     listId:   "donFollowUpList",
@@ -4057,7 +4055,7 @@ function renderDonFollowUpBanner() {
       return items.sort((a,b) => (!a.date&&!b.date)?0:!a.date?1:!b.date?-1:new Date(a.date)-new Date(b.date));
     },
     renderItem: ({ d, slot, date, note }) => {
-      const isPast = date && new Date(date) < today;
+      const isPast = isPastDate(date);
       const dateLabel = date ? `<span style="font-size:11px;font-weight:600;color:${isPast?"#dc2626":"#92400e"};white-space:nowrap">${isPast?"Overdue: ":"Due: "}${fmtDate(date)}</span>` : "";
       return `<div style="display:flex;align-items:center;gap:10px;padding:8px;margin-bottom:6px;background:white;border:1px solid #fde68a;border-radius:8px;flex-wrap:wrap">
         <div style="flex:1;min-width:150px">
@@ -4077,7 +4075,6 @@ function renderDonFollowUpBanner() {
 
 function renderGrantFollowUpBanner() {
   const myName = currentUser?.displayName || "";
-  const today  = new Date();
   renderFollowUpBanner({
     bannerId: "grantFollowUpBanner",
     listId:   "grantFollowUpList",
@@ -4086,7 +4083,7 @@ function renderGrantFollowUpBanner() {
     ).sort((a,b) => (!a.follow_up_date&&!b.follow_up_date)?0:!a.follow_up_date?1:!b.follow_up_date?-1:new Date(a.follow_up_date)-new Date(b.follow_up_date)),
     renderItem: (r) => {
       const grant = ALL_GRANTS.find(g => g.id === r.grant_id);
-      const isPast = r.follow_up_date && new Date(r.follow_up_date) < today;
+      const isPast = isPastDate(r.follow_up_date);
       const dateLabel = r.follow_up_date ? `<span style="font-size:11px;font-weight:600;color:${isPast?"#dc2626":"#166534"};white-space:nowrap">${isPast?"Overdue: ":"Due: "}${fmtDate(r.follow_up_date)}</span>` : "";
       return `<div style="display:flex;align-items:center;gap:10px;padding:8px;margin-bottom:6px;background:white;border:1px solid #bbf7d0;border-radius:8px;flex-wrap:wrap">
         <div style="flex:1;min-width:150px">
@@ -4173,7 +4170,7 @@ function showEventDetail(eventName) {
         + (isAdmin() ? `<button class="btn btn-danger btn-sm" onclick="deleteEvent(this.dataset.ev)" data-ev="${esc(eventName)}">Delete</button>` : "")
       : "";
   }
-  document.getElementById("evDetailTitle").textContent = ev.name;
+  document.getElementById("evDetailTitle").textContent = eventName;
 }
 
 function renderEventDetailCard(ev) {
@@ -4230,7 +4227,7 @@ function renderEventDetailTasks() {
 
 function taskCardDetail(t) {
   const noteCount = ALL_TASK_NOTES.filter(n => n.task_id === t.id).length;
-  const isOverdue = t.due_date && t.status !== "Done" && t.status !== "N/A" && new Date(t.due_date) < new Date();
+  const isOverdue = t.due_date && t.status !== "Done" && t.status !== "N/A" && isPastDate(t.due_date);
   const isDone = t.status === "Done" || t.status === "N/A";
   // Multi-assignee display
   const assignees = t.assigned_to ? t.assigned_to.split(",").map(a => a.trim()).filter(Boolean) : [];
@@ -4342,8 +4339,6 @@ function renderEventDetailAssets() {
   if (uploadBtn) uploadBtn.style.display = isContributor() ? "" : "none";
 
   const evName = CURRENT_EVENT_VIEW;
-  const ev = ALL_EVENTS_DATA.find(e => e.name === evName);
-  const evYear = ev?.year ? String(ev.year) : "";
 
   // Match assets by folder path (Events/EventName/... or Events/EventName)
   // Also match legacy assets by event_name field
@@ -4670,7 +4665,7 @@ async function generateReflectionTasks(eventName) {
   const now = new Date().toISOString();
   const dueDate = new Date();
   dueDate.setDate(dueDate.getDate() + 14); // 2 weeks to complete
-  const dueDateStr = dueDate.toISOString().split("T")[0];
+  const dueDateStr = localDateStr(dueDate);
   const taskName = `Post-Event Reflection: ${eventName}`;
   let created = 0;
   for (const user of APP_USERS) {
@@ -4746,9 +4741,6 @@ function renderDonations() {
   const tbody = document.getElementById("donTable");
   if (!data.length) { tbody.innerHTML = `<tr><td colspan="11" class="empty-state">No donations match your filters.</td></tr>`; const cl=document.getElementById("donCardList"); if(cl) cl.innerHTML=`<div style="text-align:center;padding:24px;color:var(--gray)">No donations match your filters.</div>`; return; }
   tbody.innerHTML = data.map(d => {
-    // Year mismatch indicator
-    const reqYear = d.year ? String(d.year) : "";
-    const usedForYear = d.used_for_year ? String(d.used_for_year) : "";
     // Determine used_for display with cross-year note
     let usedForDisplay;
     if (!d.used_for || d.used_for.trim() === "") {
@@ -4760,20 +4752,20 @@ function renderDonations() {
     } else {
       // Check if the event year from donor record differs — we track this by checking if
       // a different year appears to be attached; for now show the event with color
-      usedForDisplay = `<span class="badge ${eventClass(d.used_for)}">${d.used_for}</span>`;
+      usedForDisplay = `<span class="badge ${eventClass(d.used_for)}">${esc(d.used_for)}</span>`;
     }
     return `
     <tr>
       <td>${d.year}</td>
-      <td><strong style="cursor:pointer;color:var(--navy)" onclick='viewDonation("${d.id}")'>${d.organization}</strong></td>
-      <td><span class="badge ${eventClass(d.event_requested)}">${d.event_requested || "—"}</span></td>
+      <td><strong style="cursor:pointer;color:var(--navy)" onclick='viewDonation("${d.id}")'>${esc(d.organization)}</strong></td>
+      <td><span class="badge ${eventClass(d.event_requested)}">${esc(d.event_requested) || "—"}</span></td>
       <td>${usedForDisplay}</td>
-      <td>${d.how || "—"}</td>
+      <td>${esc(d.how) || "—"}</td>
       <td style="white-space:nowrap">${fmtDate(d.date_requested)}</td>
-      <td><span class="badge ${grantedBadge(d.granted)}">${d.granted || "Pending"}</span></td>
+      <td><span class="badge ${grantedBadge(d.granted)}">${esc(d.granted) || "Pending"}</span></td>
       <td>${d.value ? "$"+parseFloat(d.value).toLocaleString() : "—"}</td>
-      <td style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${d.item || "—"}</td>
-      <td>${d.who || "—"}</td>
+      <td style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.item) || "—"}</td>
+      <td>${esc(d.who) || "—"}</td>
       <td>
         <button class="btn btn-outline btn-sm" onclick='editDonation("${d.id}")'>Edit</button>
         <button class="btn btn-outline btn-sm" style="margin-left:4px" onclick='openQuickTaskModal("Donation","${esc(d.id)}","${esc(d.organization||"")}")' title="Assign Task">📋</button>
@@ -4794,7 +4786,7 @@ function renderDonations() {
             ${d.event_requested ? esc(d.event_requested) : "—"}${d.item ? " · " + esc(d.item) : ""}
           </div>
           <div style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap">
-            <span class="badge ${grantedBadge(d.granted)}" style="font-size:11px">${d.granted || "Pending"}</span>
+            <span class="badge ${grantedBadge(d.granted)}" style="font-size:11px">${esc(d.granted) || "Pending"}</span>
             ${d.value ? `<span style="font-size:12px;font-weight:600">$${parseFloat(d.value).toLocaleString()}</span>` : ""}
             <span style="font-size:11px;color:var(--gray)">${fmtDate(d.date_requested)}</span>
           </div>
@@ -4859,45 +4851,44 @@ function viewDonation(id) {
     showToast("Donation record not found — it may have been deleted.", "error");
     return;
   }
-  const donDetailEl = document.getElementById("donDetailContent");
   const vend = ALL_VENDORS.find(v => v.name === d.organization);
   const vendHistory = ALL_DONATIONS.filter(x => x.organization === d.organization && x.id !== id);
   document.getElementById("donDetailContent").innerHTML = `
-    <div style="font-family:'Playfair Display',serif;font-size:22px;margin-bottom:4px">${d.organization}</div>
+    <div style="font-family:'Playfair Display',serif;font-size:22px;margin-bottom:4px">${esc(d.organization)}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px">
-      <span class="badge badge-type">${d.type || "—"}</span>
-      <span class="badge ${eventClass(d.event_requested)}">${d.event_requested || "—"}</span>
-      ${d.used_for && d.used_for.trim() ? `<span class="badge ${eventClass(d.used_for)}" title="Used For">→ ${d.used_for}</span>` : (d.granted === "Yes" ? `<span class="badge badge-available">Available</span>` : "")}
-      <span class="badge ${grantedBadge(d.granted)}">${d.granted || "Pending"}</span>
+      <span class="badge badge-type">${esc(d.type) || "—"}</span>
+      <span class="badge ${eventClass(d.event_requested)}">${esc(d.event_requested) || "—"}</span>
+      ${d.used_for && d.used_for.trim() ? `<span class="badge ${eventClass(d.used_for)}" title="Used For">→ ${esc(d.used_for)}</span>` : (d.granted === "Yes" ? `<span class="badge badge-available">Available</span>` : "")}
+      <span class="badge ${grantedBadge(d.granted)}">${esc(d.granted) || "Pending"}</span>
       <span class="badge badge-blank">${d.year}</span>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;font-size:14px;margin-bottom:20px">
-      <div><span style="color:var(--gray);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px">How Contacted</span><br>${d.how || "—"}</div>
+      <div><span style="color:var(--gray);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px">How Contacted</span><br>${esc(d.how) || "—"}</div>
       <div><span style="color:var(--gray);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px">Date Requested</span><br>${fmtDate(d.date_requested)}</div>
-      <div><span style="color:var(--gray);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px">Item Donated</span><br>${d.item || "—"}</div>
+      <div><span style="color:var(--gray);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px">Item Donated</span><br>${esc(d.item) || "—"}</div>
       <div><span style="color:var(--gray);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px">Estimated Value</span><br>${d.value ? "$"+parseFloat(d.value).toLocaleString() : "—"}</div>
-      <div><span style="color:var(--gray);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px">Used For</span><br>${d.used_for || "—"}</div>
-      <div><span style="color:var(--gray);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px">Lead Time</span><br>${d.lead_time || "—"}</div>
-      <div><span style="color:var(--gray);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px">Pickup Method</span><br>${d.pickup_method || "—"}</div>
-      <div><span style="color:var(--gray);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px">Pickup Assigned To</span><br>${d.pickup_assigned_to || "—"}</div>
-      <div><span style="color:var(--gray);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px">Entered By</span><br>${d.who || "—"}</div>
+      <div><span style="color:var(--gray);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px">Used For</span><br>${esc(d.used_for) || "—"}</div>
+      <div><span style="color:var(--gray);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px">Lead Time</span><br>${esc(d.lead_time) || "—"}</div>
+      <div><span style="color:var(--gray);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px">Pickup Method</span><br>${esc(d.pickup_method) || "—"}</div>
+      <div><span style="color:var(--gray);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px">Pickup Assigned To</span><br>${esc(d.pickup_assigned_to) || "—"}</div>
+      <div><span style="color:var(--gray);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px">Entered By</span><br>${esc(d.who) || "—"}</div>
     </div>
-    ${d.notes ? `<div style="background:var(--gray-light);border-radius:8px;padding:14px;font-size:14px;margin-bottom:16px"><strong>Notes:</strong><br>${d.notes}</div>` : ""}
+    ${d.notes ? `<div style="background:var(--gray-light);border-radius:8px;padding:14px;font-size:14px;margin-bottom:16px"><strong>Notes:</strong><br>${esc(d.notes)}</div>` : ""}
     ${vend && (vend.contact1_name || vend.phone || vend.address) ? `
     <div style="background:#f0f4ff;border-radius:8px;padding:14px;font-size:14px;margin-bottom:16px">
       <strong>Vendor Card</strong><br>
-      ${vend.address ? `📍 ${vend.address}<br>` : ""}${vend.phone ? `📞 ${vend.phone}<br>` : ""}
-      ${vend.contact1_name ? `👤 ${vend.contact1_name}${vend.contact1_phone ? " · " + vend.contact1_phone : ""}${vend.contact1_email ? " · " + vend.contact1_email : ""}<br>` : ""}
+      ${vend.address ? `📍 ${esc(vend.address)}<br>` : ""}${vend.phone ? `📞 ${esc(vend.phone)}<br>` : ""}
+      ${vend.contact1_name ? `👤 ${esc(vend.contact1_name)}${vend.contact1_phone ? " · " + esc(vend.contact1_phone) : ""}${vend.contact1_email ? " · " + esc(vend.contact1_email) : ""}<br>` : ""}
     </div>` : ""}
     ${vendHistory.length ? `
     <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:var(--gray);margin-bottom:8px">Other Donations from This Vendor</div>
     ${vendHistory.slice(0,6).map(h => `
       <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:13px;padding:7px 0;border-bottom:1px solid var(--border);align-items:center">
         <span class="badge badge-blank">${h.year}</span>
-        <span class="badge ${eventClass(h.event_requested)}">${h.event_requested||"—"}</span>
-        ${h.used_for && h.used_for.trim() ? `<span style="font-size:11px;color:var(--gray)">→ ${h.used_for}</span>` : ""}
-        <span class="badge ${grantedBadge(h.granted)}">${h.granted||"Pending"}</span>
-        <span>${h.item || "—"}</span>
+        <span class="badge ${eventClass(h.event_requested)}">${esc(h.event_requested)||"—"}</span>
+        ${h.used_for && h.used_for.trim() ? `<span style="font-size:11px;color:var(--gray)">→ ${esc(h.used_for)}</span>` : ""}
+        <span class="badge ${grantedBadge(h.granted)}">${esc(h.granted)||"Pending"}</span>
+        <span>${esc(h.item) || "—"}</span>
         ${h.value ? `<span style="color:var(--green);font-weight:600">$${parseFloat(h.value).toLocaleString()}</span>` : ""}
       </div>`).join("")}` : ""}
     <div style="display:flex;gap:10px;margin-top:20px;flex-wrap:wrap">
@@ -5166,17 +5157,17 @@ function renderVendors() {
     <div class="vendor-card">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px">
         <div>
-          <div class="vendor-name">${v.name}</div>
+          <div class="vendor-name">${esc(v.name)}</div>
           <div class="vendor-meta">
-            ${v.type ? `<span>🏷️ ${v.type}</span>` : ""}
-            ${v.phone ? `<span>📞 ${v.phone}</span>` : ""}
-            ${v.address ? `<span>📍 ${v.address}</span>` : ""}
-            ${v.email ? `<span>✉️ ${v.email}</span>` : ""}
-            ${v.website ? `<span><a href="${v.website}" target="_blank">🔗 Donation Link</a></span>` : ""}
+            ${v.type ? `<span>🏷️ ${esc(v.type)}</span>` : ""}
+            ${v.phone ? `<span>📞 ${esc(v.phone)}</span>` : ""}
+            ${v.address ? `<span>📍 ${esc(v.address)}</span>` : ""}
+            ${v.email ? `<span>✉️ ${esc(v.email)}</span>` : ""}
+            ${v.website ? `<span><a href="${esc(v.website)}" target="_blank">🔗 Donation Link</a></span>` : ""}
           </div>
-          ${v.contact1_name ? `<div style="font-size:13px;margin-bottom:4px">👤 <strong>${v.contact1_name}</strong>${v.contact1_phone ? " · " + v.contact1_phone : ""}${v.contact1_email ? " · " + v.contact1_email : ""}</div>` : ""}
-          ${v.contact2_name ? `<div style="font-size:13px;margin-bottom:4px">👤 <strong>${v.contact2_name}</strong>${v.contact2_phone ? " · " + v.contact2_phone : ""}</div>` : ""}
-          ${v.notes ? `<div style="font-size:13px;color:var(--gray)">${v.notes}</div>` : ""}
+          ${v.contact1_name ? `<div style="font-size:13px;margin-bottom:4px">👤 <strong>${esc(v.contact1_name)}</strong>${v.contact1_phone ? " · " + esc(v.contact1_phone) : ""}${v.contact1_email ? " · " + esc(v.contact1_email) : ""}</div>` : ""}
+          ${v.contact2_name ? `<div style="font-size:13px;margin-bottom:4px">👤 <strong>${esc(v.contact2_name)}</strong>${v.contact2_phone ? " · " + esc(v.contact2_phone) : ""}</div>` : ""}
+          ${v.notes ? `<div style="font-size:13px;color:var(--gray)">${esc(v.notes)}</div>` : ""}
         </div>
         <div style="display:flex;gap:8px;align-items:center">
           <span style="font-size:13px;color:var(--gray)">${donations.length} contact${donations.length!==1?"s":""} · <strong style="color:var(--green)">$${totalVal.toLocaleString()}</strong></span>
@@ -5191,10 +5182,10 @@ function renderVendors() {
         ${donations.slice(0,5).map(d => `
           <div class="history-row">
             <span class="badge badge-blank">${d.year}</span>
-            <span class="badge ${eventClass(d.event_requested)}">${d.event_requested||"—"}</span>
-            ${d.used_for && d.used_for.trim() ? `<span style="font-size:11px;color:var(--gray)">→ ${d.used_for}</span>` : ""}
-            <span class="badge ${grantedBadge(d.granted)}">${d.granted||"Pending"}</span>
-            <span style="flex:1;font-size:13px">${d.item||"—"}</span>
+            <span class="badge ${eventClass(d.event_requested)}">${esc(d.event_requested)||"—"}</span>
+            ${d.used_for && d.used_for.trim() ? `<span style="font-size:11px;color:var(--gray)">→ ${esc(d.used_for)}</span>` : ""}
+            <span class="badge ${grantedBadge(d.granted)}">${esc(d.granted)||"Pending"}</span>
+            <span style="flex:1;font-size:13px">${esc(d.item)||"—"}</span>
             ${d.value ? `<span style="color:var(--green);font-weight:600;font-size:13px">$${parseFloat(d.value).toLocaleString()}</span>` : ""}
           </div>`).join("")}
         ${donations.length > 5 ? `<div style="font-size:12px;color:var(--gray);padding:6px 0">+ ${donations.length - 5} more records</div>` : ""}
@@ -5294,29 +5285,6 @@ async function deleteVendor(id) {
 // ═══════════════════════════════════════════════════════════
 // TASKS PAGE
 // ═══════════════════════════════════════════════════════════
-function renderTasks() {
-  const year = document.getElementById("taskYear").value;
-  const assignee = document.getElementById("taskAssignee").value;
-  const tasks = ALL_DONATIONS.filter(d => {
-    if (d.pickup_method !== "Pick Up") return false;
-    if (d.granted !== "Yes") return false;
-    if (year && String(d.year) !== year) return false;
-    if (assignee && d.pickup_assigned_to !== assignee) return false;
-    return true;
-  });
-  const container = document.getElementById("taskList");
-  if (!tasks.length) { container.innerHTML = `<div class="empty-state"><div style="font-size:48px;margin-bottom:12px">✅</div><div>No pickup tasks found.</div></div>`; return; }
-  container.innerHTML = tasks.map(d => `
-    <div class="task-card">
-      <div class="task-info">
-        <div class="task-vendor">${d.organization}</div>
-        <div class="task-detail">${d.year} · <span class="${eventClass(d.event_requested)}" style="font-weight:600">${d.event_requested || "—"}</span> · ${d.item || "—"}${d.value ? " · $"+parseFloat(d.value).toLocaleString() : ""}</div>
-        ${d.notes ? `<div style="font-size:12px;color:var(--gray);margin-top:4px">${d.notes}</div>` : ""}
-      </div>
-      ${d.pickup_assigned_to ? `<div class="task-assignee">📦 ${d.pickup_assigned_to}</div>` : `<span class="badge badge-noanswer">Unassigned</span>`}
-      <button class="btn btn-outline btn-sm" onclick='editDonation("${d.id}")'>Edit</button>
-    </div>`).join("");
-}
 
 // ═══════════════════════════════════════════════════════════
 // REPORTS PAGE
@@ -5332,29 +5300,34 @@ async function loadAllYearsForReport() {
   renderReport();
 }
 
-function renderReport() {
+// Donations matching the Reports filters (shared by the on-screen table and the Excel export)
+function getReportData() {
   const year = document.getElementById("rptYear").value;
   const event = document.getElementById("rptEvent").value;
   const granted = document.getElementById("rptGranted").value;
   const type = document.getElementById("rptType").value;
-  let data = ALL_DONATIONS.filter(d => {
+  return ALL_DONATIONS.filter(d => {
     if (year && String(d.year) !== year) return false;
     if (event && d.event_requested !== event) return false;
     if (granted && d.granted !== granted) return false;
     if (type && d.type !== type) return false;
     return true;
   });
+}
+
+function renderReport() {
+  const data = getReportData();
   const totalVal = data.filter(d=>d.granted==="Yes").reduce((s,d)=>s+(parseFloat(d.value)||0),0);
   document.getElementById("rptCount").textContent = `${data.length} records · Total donated value: $${totalVal.toLocaleString()}`;
   document.getElementById("rptTable").innerHTML = data.map(d => `
     <tr>
-      <td>${d.year}</td><td><strong>${d.organization}</strong></td><td>${d.type || "—"}</td>
-      <td>${d.event_requested || "—"}</td><td>${d.used_for || "—"}</td><td>${d.how || "—"}</td>
+      <td>${esc(d.year)}</td><td><strong>${esc(d.organization)}</strong></td><td>${esc(d.type) || "—"}</td>
+      <td>${esc(d.event_requested) || "—"}</td><td>${esc(d.used_for) || "—"}</td><td>${esc(d.how) || "—"}</td>
       <td style="white-space:nowrap">${fmtDate(d.date_requested)}</td>
-      <td><span class="badge ${grantedBadge(d.granted)}">${d.granted || "Pending"}</span></td>
+      <td><span class="badge ${grantedBadge(d.granted)}">${esc(d.granted) || "Pending"}</span></td>
       <td>${d.value ? "$"+parseFloat(d.value).toLocaleString() : "—"}</td>
-      <td>${d.item || "—"}</td><td>${d.lead_time || "—"}</td><td>${d.who || "—"}</td>
-      <td style="max-width:200px;font-size:12px">${d.notes || "—"}</td>
+      <td>${esc(d.item) || "—"}</td><td>${esc(d.lead_time) || "—"}</td><td>${esc(d.who) || "—"}</td>
+      <td style="max-width:200px;font-size:12px">${esc(d.notes) || "—"}</td>
     </tr>`).join("");
 }
 
@@ -5362,19 +5335,12 @@ function printReport() { window.print(); }
 
 function exportExcel() {
   const year = document.getElementById("rptYear").value;
-  const event = document.getElementById("rptEvent").value;
-  const granted = document.getElementById("rptGranted").value;
-  const type = document.getElementById("rptType").value;
-  let data = ALL_DONATIONS.filter(d => {
-    if (year && String(d.year) !== year) return false;
-    if (event && d.event_requested !== event) return false;
-    if (granted && d.granted !== granted) return false;
-    if (type && d.type !== type) return false;
-    return true;
-  });
+  const data = getReportData();
   const headers = ["Year","Organization","Type","Event Requested","Used For","How","Date Requested","Granted","Value","Item","Lead Time","Who","Notes","Reference Link"];
   const rows = data.map(d => [d.year,d.organization,d.type,d.event_requested,d.used_for,d.how,d.date_requested,d.granted,d.value,d.item,d.lead_time,d.who,d.notes,d.reference_link]);
-  let csv = [headers,...rows].map(r => r.map(c => '"'+String(c||'').replace(/"/g,'""')+'"').join(",")).join("\n");
+  // Text starting with = + - @ would run as a formula when the CSV is opened in Excel; prefix it with an apostrophe
+  const csvCell = c => { let s = String(c||''); if (/^[=+\-@]/.test(s) && isNaN(Number(s))) s = "'" + s; return '"' + s.replace(/"/g,'""') + '"'; };
+  let csv = [headers,...rows].map(r => r.map(csvCell).join(",")).join("\n");
   const blob = new Blob([csv], {type:"text/csv"});
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
@@ -5612,8 +5578,8 @@ async function renderAdminPickups() {
     el.innerHTML = rows.map(p => `
       <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)">
         <div>
-          <div style="font-weight:600">${p.name}</div>
-          <div style="font-size:12px;color:var(--gray)">${p.phone||""} ${p.email||""}</div>
+          <div style="font-weight:600">${esc(p.name)}</div>
+          <div style="font-size:12px;color:var(--gray)">${esc(p.phone)} ${esc(p.email)}</div>
         </div>
         <button class="btn btn-danger btn-sm" onclick='deletePickup("${p.id}")'>Remove</button>
       </div>`).join("");
@@ -5966,7 +5932,7 @@ function renderGrantDashboard() {
   const today      = (d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`)(new Date());
   const reportsDue = reqs.filter(r => r.report_due && r.report_due >= today && r.status === "Awarded").length;
   const renewalDue = reqs.filter(r => r.status === "Up for Renewal").length;
-  const soonDeadline = reqs.filter(r => r.deadline && r.deadline >= today && r.deadline <= new Date(Date.now()+14*86400000).toISOString().split("T")[0] && !["Awarded","Declined","Closed"].includes(r.status)).length;
+  const soonDeadline = reqs.filter(r => r.deadline && r.deadline >= today && r.deadline <= localDateStr(new Date(Date.now()+14*86400000)) && !["Awarded","Declined","Closed"].includes(r.status)).length;
   const stats = [
     { label:"Applied",        value:total,      bg:"var(--navy)",  color:"white" },
     { label:"Awarded",        value:awarded,    bg:"#d1fae5",      color:"#065f46" },
@@ -6055,7 +6021,7 @@ function renderGrantList() {
 
 function grantRequestRow(r, g) {
   const today = (d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`)(new Date());
-  const deadlineSoon = r.deadline && r.deadline >= today && r.deadline <= new Date(Date.now()+14*86400000).toISOString().split("T")[0] && !["Awarded","Declined","Closed"].includes(r.status);
+  const deadlineSoon = r.deadline && r.deadline >= today && r.deadline <= localDateStr(new Date(Date.now()+14*86400000)) && !["Awarded","Declined","Closed"].includes(r.status);
   const reportDue = r.report_due && r.report_due >= today && r.status === "Awarded";
   return `
     <div style="display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);flex-wrap:wrap">
@@ -7411,7 +7377,6 @@ function updateMktgBadge() {
 
 // ── Tab switching ─────────────────────────────────────────────
 function showMktgTab(tab) {
-  _activeSectionFilter = null;
   ["status","create","socialqueue","nlqueue","assets","ai"].forEach(t => {
     const panel = document.getElementById("mktg-" + t);
     const btn   = document.getElementById("mktgTab" + t.charAt(0).toUpperCase() + t.slice(1));
@@ -7528,7 +7493,6 @@ function renderStatusBoard() {
   const chFilter  = document.getElementById("mktgChannelFilter")?.value || "";
   const stFilter  = document.getElementById("mktgStatusFilter")?.value  || "";
   const sortOrder = document.getElementById("mktgSortOrder")?.value     || "asc";
-  const today = (d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`)(new Date());
   const soon  = (d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`)(new Date(Date.now()+3*86400000));
 
   // Build item list — exclude Used (lazy-loaded separately)
@@ -7602,7 +7566,6 @@ function renderStatusBoard() {
     </details>`;
 }
 
-let _activeSectionFilter = null; // kept for backward compat, unused in new board
 
 // ── CONTENT CARD ──────────────────────────────────────────────
 function contentCard(c, extraBadges = "") {
@@ -7797,13 +7760,14 @@ async function handleSimplePhotoUpload(input) {
         base64Data,
         contentType: file.type
       });
-      if (result && result.url) {
-        if (urlEl) urlEl.value = result.url;
+      if (result && result.publicUrl) {
+        if (urlEl) urlEl.value = result.publicUrl;
         if (statusEl) {
-          statusEl.innerHTML = `✅ Photo uploaded — ${file.name}
+          statusEl.innerHTML = `✅ Photo uploaded — ${esc(file.name)}
             <span style="margin-left:8px">
               <button class="btn btn-outline btn-sm" style="font-size:11px"
-                onclick="offerAddPhotoToAssetLibrary('${result.url}','${esc(file.name.replace(/\.[^.]+$/,''))}')">
+                data-url="${esc(result.publicUrl)}" data-name="${esc(file.name.replace(/\.[^.]+$/,''))}"
+                onclick="offerAddPhotoToAssetLibrary(this.dataset.url, this.dataset.name)">
                 + Add to Asset Library
               </button>
             </span>`;
@@ -7886,7 +7850,6 @@ function closeInlineEdit(contentId) {
 async function saveInlineEdit(contentId) {
   const ta = document.getElementById("inline-text-" + contentId);
   if (!ta) return;
-  const c = ALL_CONTENT.find(x => x.id === contentId);
   let newText = ta.value.trim();
   // For Email, prepend subject line if separate subject field exists
   const subjectEl = document.getElementById("inline-subject-" + contentId);
@@ -7903,20 +7866,7 @@ async function saveInlineEdit(contentId) {
   } catch(e) { showToast("Error: " + e.message, "error"); }
 }
 
-function toggleSelectAllDrafts(checked) {
-  document.querySelectorAll(".sb-draft-check").forEach(cb => { cb.checked = checked; });
-}
 
-async function bulkSubmitForReview() {
-  const checked = [...document.querySelectorAll(".sb-draft-check:checked")].map(cb => cb.dataset.id);
-  if (!checked.length) { showToast("Select at least one draft first."); return; }
-  let done = 0;
-  for (const id of checked) {
-    try { await submitForReview(id); done++; } catch(e) {}
-  }
-  showToast(`${done} post${done!==1?"s":""} submitted for review.`);
-  renderStatusBoard();
-}
 
 // Synchronous wrapper that calls the async function
 function showContentDetail(contentId) {
@@ -8076,7 +8026,6 @@ async function submitForReview(contentId) {
   const c = ALL_CONTENT.find(x => x.id === contentId);
   if (!c) return;
   const reviewerList = (c.reviewers||"").split(",").map(r=>r.trim()).filter(Boolean);
-  const now = new Date().toISOString();
   for (const rev of reviewerList) {
     const exists = ALL_CONTENT_REVIEWERS.find(r => r.content_id === contentId && r.reviewer === rev);
     if (!exists) {
@@ -8472,7 +8421,6 @@ async function saveNewContent(type, status) {
 }
 
 // ── EDIT (modal-based, legacy) ────────────────────────────────
-function openContentModal() { showMktgTab("create"); }
 
 function openContentModalEdit(contentId) {
   closeModal("contentDetailModal");
@@ -8908,7 +8856,6 @@ async function saveAsset() {
 
 async function deleteAsset(id) {
   if (!confirm("Delete this asset? This cannot be undone.")) return;
-  const asset = ALL_ASSETS.find(a => a.id === id);
   try {
     await sbDelete("MyBFFAssets", id, "id");
     ALL_ASSETS = ALL_ASSETS.filter(a => a.id !== id);
@@ -9127,17 +9074,6 @@ async function loadAIHistory() {
   } catch(e) { AI_VERSION_HISTORY = []; }
 }
 
-async function clearAIHistory() {
-  if (!confirm("Clear all change history? This cannot be undone.")) return;
-  try {
-    for (const h of [...AI_VERSION_HISTORY]) {
-      await sbDelete("MyBFFAIHistory", h.id, "id");
-    }
-    AI_VERSION_HISTORY = [];
-    showToast("Change history cleared.");
-    renderAISettings();
-  } catch(e) { showToast("Error: " + e.message, "error"); }
-}
 
 function renderAISettings() {
   const container = document.getElementById("mktgAISettings");
@@ -9984,7 +9920,6 @@ function mapToConfigField(claudeField) {
     "registration_pricing":       "campaign_messages",
     "pricing":                    "campaign_messages",
     "key_messages":               "campaign_messages",
-    "disclosures":                "disclosures",
     "legal":                      "disclosures",
     "hashtag":                    "hashtags",
   };
@@ -10451,7 +10386,6 @@ async function runAnalyzeDoc() {
 }
 
 // Stub kept for any lingering onclick references — routes to unified modal
-function openAILibraryModal() { openAnalyzeDocModal(); }
 function analyzeAsset(assetId) {
   // Pre-select the asset and open the unified modal
   openAnalyzeDocModal();
@@ -12154,44 +12088,16 @@ function _initSequenceDefaults() {
  * inside buildContentTypeForm() before the action buttons row.
  * Usage: append this inside the form container.
  */
-function aiGenerateDraftButtonHTML(contentType) {
-  return `<div style="display:flex;justify-content:flex-end;margin:1rem 0 .25rem;">
-    <button type="button" class="btn btn-outline btn-sm"
-      onclick="openAIGenerateModal(${JSON.stringify(esc(contentType))})"
-      style="display:flex;align-items:center;gap:.4rem;">
-      ✨ Generate Draft
-    </button>
-  </div>`;
-}
 
 /**
  * Returns the HTML string for the Monthly Schedule button in the
  * Create Content panel header (visible to Contributors and above).
  */
-function aiMonthlyScheduleButtonHTML() {
-  const role = currentUser && currentUser.role;
-  const allowed = ['Contributor','Editor','Admin','Super Admin'].includes(role);
-  if (!allowed) return '';
-  return `<button type="button" class="btn btn-outline btn-sm"
-    onclick="openAISequenceModal()"
-    style="display:flex;align-items:center;gap:.4rem;">
-    📅 Generate Monthly Schedule
-  </button>`;
-}
 
 /**
  * Returns the HTML string for the Generate Newsletter button inside
  * the Newsletter content type form.
  */
-function aiNewsletterButtonHTML() {
-  return `<div style="margin-bottom:1rem;">
-    <button type="button" class="btn btn-outline"
-      onclick="openAINewsletterModal()"
-      style="display:flex;align-items:center;gap:.4rem;width:100%;justify-content:center;">
-      📰 Generate Newsletter with AI
-    </button>
-  </div>`;
-}
 
 // ─── FEATURE 1: Single Post Generator ────────────────────────────────────────
 
@@ -12431,7 +12337,6 @@ async function acceptContentDraft() {
 
   const aiFirstTypes = ['Facebook','Facebook/Instagram','Instagram','Email'];
   if (aiFirstTypes.includes(type)) {
-    const topic    = document.getElementById('ctNewText')?.value.trim() || '';
     const link     = document.getElementById('ctNewFileLink')?.value.trim() || null;
     const event    = document.getElementById('ctNewEvent')?.value || null;
     const photoUrl = document.getElementById('ctPhotoUrl')?.value || null;
@@ -12676,7 +12581,6 @@ function openAISequenceModal() {
   openModal('aiSequenceModal');
 }
 
-function closeAISequenceModal() { closeModal('aiSequenceModal'); }
 
 async function generateMonthlySequence() {
   const month = parseInt(document.getElementById('aiSeqMonth').value, 10);
@@ -12709,7 +12613,6 @@ async function generateMonthlySequence() {
 
   const btn = document.getElementById('aiSeqGenerateBtn');
   const errBox = document.getElementById('aiSeqErrorBox');
-  const errMsg = document.getElementById('aiSeqErrorMsg');
   if (errBox) errBox.style.display = 'none'; // clear any previous error before trying again
   btn.disabled = true;
   btn.textContent = 'Generating…';
@@ -13197,10 +13100,6 @@ async function generateNewsletterSection(section) {
 
   if (genBtn)   { genBtn.disabled = true; genBtn.textContent = '⏳ Generating…'; }
   if (statusEl) { statusEl.textContent = 'Generating…'; statusEl.style.background = '#fff3cd'; statusEl.style.color = '#856404'; }
-
-  const MONTH_NAMES = ['','January','February','March','April','May','June',
-                       'July','August','September','October','November','December'];
-  const monthName = MONTH_NAMES[_aiNL.month] || '';
 
   try {
     let prompt = '';
