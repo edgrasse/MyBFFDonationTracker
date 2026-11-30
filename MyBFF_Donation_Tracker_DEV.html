@@ -2628,9 +2628,9 @@ if ('serviceWorker' in navigator) {
               <input type="checkbox" id="grantReqMayReapply" style="width:18px;height:18px;accent-color:var(--gold)" onchange="toggleGrantRenewalField()">
               <label for="grantReqMayReapply" style="font-size:14px;cursor:pointer">May reapply in future</label>
             </div>
-            <div class="form-group" id="grantReqRenewalRow" style="display:none">
+            <div class="form-group" id="grantReqDeclRenewalRow" style="display:none">
               <label class="form-label">Earliest Reapply Date</label>
-              <input type="date" class="form-input" id="grantReqRenewalDate">
+              <input type="date" class="form-input" id="grantReqDeclRenewalDate">
             </div>
           </div>
         </div>
@@ -2668,7 +2668,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.20-DEV · Nov 29 2026";
+const BUILD_VERSION = "v6.23-DEV · Nov 29 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -2787,13 +2787,63 @@ function logFail(what, e, notify) {
   if (notify) showToast(`${what} failed: ${e && e.message ? e.message : e}`, "error");
 }
 
+// Safety net: an async call nobody awaited that fails would otherwise vanish silently.
+window.addEventListener("unhandledrejection", ev => {
+  const err = ev.reason;
+  ev.preventDefault();
+  console.error("Unhandled:", err);
+  if (err && err.status === 401) return;          // workerCall already sent the user to login
+  if (typeof showToast === "function") showToast("Something went wrong: " + (err && err.message ? err.message : "unknown error"), "error");
+});
+
 function esc(s) {
   if (s == null) return "";
-  return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+  return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
 }
+
+// ── Year dropdowns are built from the calendar, never hard-coded ──
+// Range: 2024 through next year (so a 2027 event can be entered in Dec 2026).
+const FIRST_APP_YEAR = 2024;
+function setYearSelect(sel, y) {
+  // Select year y, adding the option first if it is not in the list (older records).
+  if (!sel || y == null || y === "") return;
+  const v = String(y);
+  if (![...sel.options].some(o => o.value === v)) {
+    const opt = document.createElement("option");
+    opt.value = v; opt.textContent = v;
+    sel.appendChild(opt);
+  }
+  sel.value = v;
+}
+function fillYearSelects() {
+  const cur = new Date().getFullYear();
+  const last = cur + 1;
+  const build = (id, firstYear, descending, withAll, defaultYear) => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    const keep = sel.value;
+    const years = [];
+    for (let y = firstYear; y <= last; y++) years.push(y);
+    if (descending) years.reverse();
+    sel.innerHTML = (withAll ? '<option value="">All Years</option>' : "") +
+      years.map(y => `<option value="${y}">${y}</option>`).join("");
+    if (id !== "donYearField" && keep && [...sel.options].some(o => o.value === keep)) sel.value = keep;
+    else if (defaultYear) sel.value = String(defaultYear);
+    else if (withAll) sel.value = "";
+  };
+  build("donYear", FIRST_APP_YEAR, false, true, null);
+  build("rptYear", FIRST_APP_YEAR, false, true, null);
+  build("donYearField", FIRST_APP_YEAR, false, false, cur);
+  build("assetFolderYear", 2022, true, false, cur);
+}
+fillYearSelects();
 
 // Local-time calendar date as YYYY-MM-DD (toISOString() gives the UTC date,
 // which is tomorrow's date after ~6 pm Central). Use these for all due-date logic.
+// A checklist item belongs to an event and has no link to a donation/grant/content record.
+// Everything else (assigned/quick tasks, including General ones) is an "assigned task".
+function isChecklistTask(t) { return !!t.event_name && !t.linked_type; }
+
 function localDateStr(d) {
   d = d || new Date();
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
@@ -2850,7 +2900,7 @@ window.onload = async function() {
       const res = await workerCall({ method: "SESSION" });
       currentUser = userFromServer(res.user);
       sessionStorage.setItem("bff_user", JSON.stringify(currentUser));
-      launchApp();
+      launchApp().catch(e2 => logFail("Starting the app", e2, true));
     } catch (e) {
       console.error("session restore:", e);
       if (currentUser) forceLogin("Could not reconnect — please sign in again.");
@@ -2874,7 +2924,7 @@ async function doLogin() {
     currentUser = userFromServer(res.user);
     sessionStorage.setItem("bff_user", JSON.stringify(currentUser));
     document.getElementById("loginError").textContent = "";
-    launchApp();
+    launchApp().catch(e2 => logFail("Starting the app", e2, true));
   } catch(e) {
     console.error(e);
     document.getElementById("loginError").textContent =
@@ -2921,16 +2971,10 @@ async function launchApp() {
   document.querySelectorAll(".admin-import-btn").forEach(el => {
     el.style.display = isEditor() ? "" : "none";
   });
-  // Marketing role note
-  const mktgNote = document.getElementById("mktgRoleNote");
-  if (mktgNote) {
-    if (isEditor()) mktgNote.textContent = "As an Editor, you will be able to create and submit content for review.";
-    else if (isContributor()) mktgNote.textContent = "As a Contributor, you will be able to view and comment on shared content.";
-    else mktgNote.textContent = "";
-  }
 
   await loadAll();
   updateMktgBadge();
+  fillYearSelects();
   const yearEl = document.getElementById("donYear");
   if (yearEl) yearEl.value = String(new Date().getFullYear());
   renderDashboard();
@@ -3046,7 +3090,7 @@ async function loadVendors() {
 async function loadEvents() {
   try {
     const rows = await sbGet("MyBFFEvents", "order=event_date.asc");
-    if (rows && rows.length > 0) {
+    if (Array.isArray(rows)) {   // a successful empty answer must clear stale events too
       ALL_EVENTS_DATA = rows;
       ALL_EVENTS = rows.map(r => r.name).filter(Boolean);
       EVENT_DATES = {};
@@ -3116,7 +3160,6 @@ async function loadPickups() {
   try {
     const rows = await sbGet("MyBFFPickups", "order=name.asc");
     PICKUP_PEOPLE = (rows || []).map(r => r.name);
-    populateTaskAssigneeFilter();
   } catch(e) { console.error("loadPickups:", e); }
 }
 
@@ -3230,7 +3273,7 @@ function openAddTaskModal(presetEvent) {
 
   const evSel = document.getElementById("tmEventName");
   evSel.innerHTML = `<option value="">— Select event —</option>` +
-    ALL_EVENTS.map(e => `<option value="${e}" ${e===(presetEvent||"")?'selected':""}>${e}</option>`).join("");
+    ALL_EVENTS.map(e => `<option value="${esc(e)}" ${e===(presetEvent||"")?'selected':""}>${esc(e)}</option>`).join("");
 
   buildAssigneeChecks([]);
   document.getElementById("taskModal").classList.add("open");
@@ -3248,7 +3291,7 @@ function openEditTaskModal(taskId) {
 
   const evSel = document.getElementById("tmEventName");
   evSel.innerHTML = `<option value="">— Select event —</option>` +
-    ALL_EVENTS.map(e => `<option value="${e}" ${e===t.event_name?"selected":""}>${e}</option>`).join("");
+    ALL_EVENTS.map(e => `<option value="${esc(e)}" ${e===t.event_name?"selected":""}>${esc(e)}</option>`).join("");
 
   const selected = t.assigned_to ? t.assigned_to.split(",").map(a => a.trim()).filter(Boolean) : [];
   buildAssigneeChecks(selected);
@@ -3376,7 +3419,7 @@ async function renderTemplates() {
   if (filterSel) {
     const cur = filterSel.value;
     filterSel.innerHTML = `<option value="">All Event Types</option>` +
-      evTypes.map(e => `<option value="${e}" ${e===cur?"selected":""}>${e}</option>`).join("");
+      evTypes.map(e => `<option value="${esc(e)}" ${e===cur?"selected":""}>${esc(e)}</option>`).join("");
   }
 
   const evFilter = filterSel ? filterSel.value : "";
@@ -3402,7 +3445,7 @@ async function renderTemplates() {
   container.innerHTML = Object.keys(byType).sort().map(type => `
     <div style="margin-bottom:16px">
       <div style="font-weight:700;font-size:14px;margin-bottom:8px;padding:4px 0;border-bottom:1px solid #e5e7eb">
-        <span class="event-badge ${eventClass(type)}">${type}</span>
+        <span class="event-badge ${eventClass(type)}">${esc(type)}</span>
         <span style="font-size:12px;color:var(--gray);margin-left:8px">${byType[type].length} task${byType[type].length!==1?"s":""}</span>
       </div>
       <table style="width:100%;border-collapse:collapse;font-size:13px">
@@ -3510,10 +3553,31 @@ async function deleteTemplate(id) {
 function openGenerateTasksModal() {
   const sel = document.getElementById("genEventSelect");
   sel.innerHTML = `<option value="">— Select event —</option>` +
-    ALL_EVENTS.map(e => `<option value="${e}">${e}</option>`).join("");
+    ALL_EVENTS.map(e => `<option value="${esc(e)}">${esc(e)}</option>`).join("");
   document.getElementById("genPreviewArea").innerHTML = "";
   sel.onchange = previewGenerate;
   document.getElementById("generateTasksModal").classList.add("open");
+}
+
+// Event type used to pick checklist templates: the event's own type first, then a name keyword
+function resolveEventTypeForTemplates(evName) {
+  const ev = (ALL_EVENTS_DATA || []).find(e => e.name === evName);
+  if (ev && ev.event_type) return ev.event_type;
+  const evLower = String(evName || "").toLowerCase();
+  for (const t of ["Walk","Trivia","Cornhole","Golf","Holiday","Signature Event"]) {
+    if (evLower.includes(t.toLowerCase())) return t;
+  }
+  return null;
+}
+
+// Year an event belongs to: its year field, else its date's year, else this year
+function eventYearFor(evName) {
+  const ev = (ALL_EVENTS_DATA || []).find(e => e.name === evName);
+  const y = parseInt(ev && ev.year, 10);
+  if (y) return y;
+  const d = (ev && ev.event_date) || EVENT_DATES[evName];
+  const dy = d ? parseInt(String(d).slice(0,4), 10) : NaN;
+  return dy || new Date().getFullYear();
 }
 
 function previewGenerate() {
@@ -3521,13 +3585,8 @@ function previewGenerate() {
   const preview = document.getElementById("genPreviewArea");
   if (!evName) { preview.innerHTML = ""; return; }
 
-  // Match event type to templates — try exact name match first, then keyword
-  const evLower = evName.toLowerCase();
-  let eventType = null;
-  const knownTypes = ["Walk","Trivia","Cornhole","Golf","Holiday","Signature Event"];
-  for (const t of knownTypes) {
-    if (evLower.includes(t.toLowerCase())) { eventType = t; break; }
-  }
+  // Use the event's own type; fall back to a name keyword only if it has none
+  const eventType = resolveEventTypeForTemplates(evName);
 
   const matchingTemplates = ALL_TASK_TEMPLATES.filter(t => t.event_type === eventType);
   const evDate = EVENT_DATES[evName];
@@ -3552,12 +3611,7 @@ async function doGenerateTasks() {
   const evName = document.getElementById("genEventSelect").value;
   if (!evName) { showToast("Please select an event.", "error"); return; }
 
-  const evLower = evName.toLowerCase();
-  let eventType = null;
-  const knownTypes = ["Walk","Trivia","Cornhole","Golf","Holiday","Signature Event"];
-  for (const t of knownTypes) {
-    if (evLower.includes(t.toLowerCase())) { eventType = t; break; }
-  }
+  const eventType = resolveEventTypeForTemplates(evName);
 
   const templates = ALL_TASK_TEMPLATES.filter(t => t.event_type === eventType);
   if (!templates.length) {
@@ -3568,7 +3622,10 @@ async function doGenerateTasks() {
   // Parse the event date as local noon so subtracting days never shifts the calendar date
   const evDate = EVENT_DATES[evName] ? new Date(String(EVENT_DATES[evName]).slice(0,10) + "T12:00:00") : null;
   const now = new Date().toISOString();
-  const year = new Date().getFullYear();
+  const year = eventYearFor(evName);
+
+  const already = ALL_TASKS.filter(t => t.event_name === evName).length;
+  if (already && !confirm(`${evName} already has ${already} task(s). Generating adds ${templates.length} more checklist items, which may create duplicates. Continue?`)) return;
 
   const rows = templates.map(tmpl => {
     let dueDate = null;
@@ -3663,16 +3720,9 @@ function populateWhoDropdown(keepCurrent, storedValue) {
   // If stored value isn't in current user list, add it so it's selectable
   const extraOpts = (storedValue && !userNames.includes(storedValue))
     ? `<option value="${esc(storedValue)}">${esc(storedValue)}</option>` : "";
-  el.innerHTML = extraOpts + APP_USERS.map(u => `<option value="${u.displayName}">${u.displayName}</option>`).join("");
+  el.innerHTML = extraOpts + APP_USERS.map(u => `<option value="${esc(u.displayName)}">${esc(u.displayName)}</option>`).join("");
   // Only default to current user when adding new — not when editing (keepCurrent=true)
   if (!keepCurrent && currentUser) el.value = currentUser.displayName;
-}
-
-function populateTaskAssigneeFilter() {
-  const el = document.getElementById("taskAssignee");
-  if (!el) return;
-  const assignees = [...new Set(ALL_DONATIONS.filter(d => d.pickup_assigned_to).map(d => d.pickup_assigned_to))];
-  el.innerHTML = `<option value="">All Assignees</option>` + assignees.map(a => `<option>${a}</option>`).join("");
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -3691,8 +3741,8 @@ function renderDashboard() {
     const assignees = (t.assigned_to || "").split(",").map(a => a.trim());
     return assignees.includes(myName) && t.status !== "Done" && t.status !== "N/A";
   });
-  const myEventTasks  = myTasks.filter(t => t.event_name && !t.linked_type);
-  const myQuickTasks  = myTasks.filter(t => t.linked_type && (!t.event_name || t.event_name === ""));
+  const myEventTasks  = myTasks.filter(isChecklistTask);
+  const myQuickTasks  = myTasks.filter(t => !isChecklistTask(t));
   const now = new Date();
   const upcomingEvents = ALL_EVENTS_DATA
     .filter(e => e.event_date && new Date(e.event_date+"T12:00:00") >= now)
@@ -3999,7 +4049,7 @@ function renderDashboardMarketingCard() {
   const myName = currentUser?.displayName || "";
   const inReview = ALL_CONTENT.filter(c => c.status === "In Review").length;
   const drafts   = ALL_CONTENT.filter(c => c.status === "Draft").length;
-  const mine     = ALL_CONTENT_REVIEWERS.filter(r => r.reviewer_name === myName && r.action === "pending").length;
+  const mine     = countMyPendingReviews(myName);
   const rv = document.getElementById("dashMktgReview");
   const dr = document.getElementById("dashMktgDraft");
   const mn = document.getElementById("dashMktgMine");
@@ -4038,9 +4088,7 @@ function updateActionSummary() {
   ).length;
 
   // Marketing items pending my review
-  const mktgFU = ALL_CONTENT_REVIEWERS.filter(r =>
-    r.reviewer_name === myName && r.action === "pending"
-  ).length;
+  const mktgFU = countMyPendingReviews(myName);
 
   // Update action bar buttons
   const setBtn = (btnId, countId, count) => {
@@ -4390,8 +4438,7 @@ function renderEventDetailAssets() {
   // Also match legacy assets by event_name field
   const assets = ALL_ASSETS.filter(a => {
     const folder = a.folder || "General";
-    const byFolder = folder === "Events/" + evName ||
-                     folder.startsWith("Events/" + evName + "/");
+    const byFolder = (parseEventFolder(folder) || {}).event === evName;
     const byLegacy = (a.event_name || "") === evName;
     return byFolder || byLegacy;
   });
@@ -4446,7 +4493,7 @@ function openAssetUploadModalForEvent() {
           evSel.value = evName;
           document.getElementById("assetFolderYearRow").style.display = "";
           const yrSel = document.getElementById("assetFolderYear");
-          if (yrSel && ev?.year) yrSel.value = String(ev.year);
+          if (yrSel && ev?.year) setYearSelect(yrSel, ev.year);
         }
       }, 20);
     }
@@ -4723,7 +4770,7 @@ async function generateReflectionTasks(eventName) {
     if (exists) continue;
     const row = {
       id: genId(), event_name: eventName,
-      event_year: new Date().getFullYear(),
+      event_year: eventYearFor(eventName),
       task_name: taskName,
       assigned_to: user.displayName,
       created_by: currentUser?.displayName || null,
@@ -4814,7 +4861,7 @@ function renderDonations() {
       <td>${esc(d.who) || "—"}</td>
       <td>
         <button class="btn btn-outline btn-sm" onclick='editDonation("${d.id}")'>Edit</button>
-        <button class="btn btn-outline btn-sm" style="margin-left:4px" onclick='openQuickTaskModal("Donation","${esc(d.id)}","${esc(d.organization||"")}")' title="Assign Task">📋</button>
+        <button class="btn btn-outline btn-sm" style="margin-left:4px" data-id="${esc(d.id)}" data-name="${esc(d.organization||"")}" onclick="openQuickTaskModal('Donation',this.dataset.id,this.dataset.name)" title="Assign Task">📋</button>
         ${canDelete(d.who) ? `<button class="btn btn-danger btn-sm" style="margin-left:4px" onclick='deleteDonation("${d.id}")'>Del</button>` : ""}
       </td>
     </tr>`;
@@ -4939,7 +4986,7 @@ function viewDonation(id) {
       </div>`).join("")}` : ""}
     <div style="display:flex;gap:10px;margin-top:20px;flex-wrap:wrap">
       <button class="btn btn-outline" onclick='editDonation("${d.id}");closeModal("donDetailModal")'>Edit</button>
-      <button class="btn btn-outline" onclick='openQuickTaskModal("Donation","${esc(d.id)}","${esc(d.organization||"")}");closeModal("donDetailModal")'>📋 Assign Task</button>
+      <button class="btn btn-outline" data-id="${esc(d.id)}" data-name="${esc(d.organization||"")}" onclick="openQuickTaskModal('Donation',this.dataset.id,this.dataset.name);closeModal('donDetailModal')">📋 Assign Task</button>
       <button class="btn btn-outline" onclick='closeModal("donDetailModal")'>Close</button>
     </div>
   `;
@@ -4963,7 +5010,7 @@ function editDonation(id) {
   document.getElementById("donOrg").value = d.organization || "";
   document.getElementById("donType2").value = d.type || "";
   document.getElementById("donWho").value = d.who || ""; // set AFTER populateWhoDropdown
-  document.getElementById("donYearField").value = d.year || new Date().getFullYear();
+  setYearSelect(document.getElementById("donYearField"), d.year || new Date().getFullYear());
   // Populate dropdowns first, then set values
   populateEventDropdowns();
   document.getElementById("donEventReq").value = d.event_requested || "";
@@ -5035,7 +5082,7 @@ function editDonation(id) {
 function clearDonationForm() {
   ["donOrg","donDate","donLeadTime","donItem","donValue","donPickupAssign","donNotes","donRefLink","donCategoryOther"].forEach(id => { const el = document.getElementById(id); if(el) el.value = ""; });
   ["donType2","donHow","donGranted2","donPickupMethod","donEventReq","donEventInstance","donUsedFor","donCategory"].forEach(id => { const el = document.getElementById(id); if(el) el.value = ""; });
-  document.getElementById("donYearField").value = new Date().getFullYear();
+  setYearSelect(document.getElementById("donYearField"), new Date().getFullYear());
   document.getElementById("donFollowUp").checked = false;
   document.getElementById("donFollowUpDate").value = "";
   document.getElementById("donFollowUpNote").value = "";
@@ -5387,7 +5434,8 @@ function exportExcel() {
   // Text starting with = + - @ would run as a formula when the CSV is opened in Excel; prefix it with an apostrophe
   const csvCell = c => { let s = String(c||''); if (/^[=+\-@]/.test(s) && isNaN(Number(s))) s = "'" + s; return '"' + s.replace(/"/g,'""') + '"'; };
   let csv = [headers,...rows].map(r => r.map(csvCell).join(",")).join("\n");
-  const blob = new Blob([csv], {type:"text/csv"});
+  // UTF-8 byte-order mark so Excel shows curly apostrophes and accents correctly
+  const blob = new Blob(["\uFEFF" + csv], {type:"text/csv;charset=utf-8"});
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = `MyBFF_Donations${year?"_"+year:""}.csv`;
@@ -5708,7 +5756,6 @@ async function savePickup() {
     closeModal("pickupModal");
     showToast("Pickup person added!", "success");
     renderAdminPickups();
-    populateTaskAssigneeFilter();
   } catch(e) {
     showToast("Error: " + e.message, "error");
   }
@@ -5739,7 +5786,7 @@ function typeahead(input, listId, data) {
   if (!matches.length) { list.style.display = "none"; return; }
   list.innerHTML = matches.map(item => {
     const name = typeof item === "string" ? item : item.name || "";
-    return `<div class="typeahead-item" onclick='selectTypeahead(this,"${input.id}","${listId}")'>${name}</div>`;
+    return `<div class="typeahead-item" onclick='selectTypeahead(this,"${input.id}","${listId}")'>${esc(name)}</div>`;
   }).join("");
   list.style.display = "block";
 }
@@ -5834,18 +5881,20 @@ async function previewMerge() {
   if (from === to) { showToast("Names are the same.", "error"); return; }
   const affected = ALL_DONATIONS.filter(d => d.organization === from);
   const preview = document.getElementById("mergePreview");
-  if (!affected.length) { preview.innerHTML = `<div style="color:var(--gray);font-size:13px">No donations found for "${from}".</div>`; return; }
+  if (!affected.length) { preview.innerHTML = `<div style="color:var(--gray);font-size:13px">No donations found for "${esc(from)}".</div>`; return; }
   preview.innerHTML = `
     <div style="background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:14px;font-size:14px">
-      <strong>Preview:</strong> ${affected.length} donation record${affected.length!==1?"s":""} will be renamed from 
-      "<strong>${from}</strong>" to "<strong>${to}</strong>".<br><br>
-      <button class="btn btn-gold" onclick='confirmMerge("${from.replace(/'/g,"\\'")}","${to.replace(/'/g,"\\'")}","${affected.length}")'>
+      <strong>Preview:</strong> ${affected.length} donation record${affected.length!==1?"s":""} in the loaded year will be renamed from 
+      "<strong>${esc(from)}</strong>" to "<strong>${esc(to)}</strong>".
+      <span style="color:var(--gray)">Matching records in other years are renamed too.</span><br><br>
+      <button class="btn btn-gold" data-from="${esc(from)}" data-to="${esc(to)}" data-count="${affected.length}" onclick="confirmMerge(this.dataset.from,this.dataset.to,this.dataset.count)">
         Confirm Merge (${affected.length} records)
       </button>
     </div>`;
 }
 
 async function confirmMerge(from, to, count) {
+  count = Number(count) || 0;
   try {
     await sbUpdateWhere("MyBFFDonations", "organization", from, { organization: to });
     ALL_DONATIONS.forEach(d => { if (d.organization === from) d.organization = to; });
@@ -5855,7 +5904,7 @@ async function confirmMerge(from, to, count) {
     }
     ALL_VENDORS = ALL_VENDORS.filter(v => v.name !== from);
     await loadVendors();
-    document.getElementById("mergePreview").innerHTML = `<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:14px;color:#166534;font-size:14px">✅ Merged ${count} record${count!==1?"s":""} from "${from}" → "${to}".</div>`;
+    document.getElementById("mergePreview").innerHTML = `<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:14px;color:#166534;font-size:14px">✅ Merged ${count} record${count!==1?"s":""} from "${esc(from)}" → "${esc(to)}".</div>`;
     document.getElementById("mergeFrom").value = "";
     document.getElementById("mergeTo").value = "";
     showToast(`Merged ${count} records!`, "success");
@@ -6098,7 +6147,7 @@ function grantRequestRow(r, g) {
       <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:flex-start">
         <button class="btn btn-outline btn-sm" onclick="openGrantAnswerModal('${esc(r.id)}','${esc(g.id)}')" title="AI Application Assistant" style="color:var(--navy)">&#129302; Answers</button>
         ${isContributor() ? `<button class="btn btn-outline btn-sm" onclick="openGrantRequestModalEdit('${esc(r.id)}','${esc(g.id)}')">&#9998;</button>` : ""}
-        <button class="btn btn-outline btn-sm" onclick="openQuickTaskModal('Grant','${esc(r.id)}','${esc(g.name||"")}')">📋</button>
+        <button class="btn btn-outline btn-sm" data-id="${esc(r.id)}" data-name="${esc(g.name||"")}" onclick="openQuickTaskModal('Grant',this.dataset.id,this.dataset.name)">📋</button>
         ${isAdmin() ? `<button class="btn btn-sm" style="color:var(--red)" onclick="deleteGrantRequest('${esc(r.id)}')">&#x2715;</button>` : ""}
       </div>
     </div>`;
@@ -6184,7 +6233,7 @@ function openGrantRequestModal(grantId) {
   document.getElementById("grantReqLocationRow").style.display = g?.allows_multiple ? "" : "none";
   ["grantReqLocation","grantReqUrl","grantReqDate","grantReqDeadline","grantReqYear","grantReqNotes",
    "grantReqAwarded","grantReqAwardDate","grantReqPeriodStart","grantReqPeriodEnd",
-   "grantReqRestriction","grantReqReportDate","grantReqRenewalDate",
+   "grantReqRestriction","grantReqReportDate","grantReqRenewalDate","grantReqDeclRenewalDate",
    "grantReqAmount","grantReqDeclineReason","grantReqDeclineDate"].forEach(id => {
     const el = document.getElementById(id); if(el) el.value = "";
   });
@@ -6199,7 +6248,7 @@ function openGrantRequestModal(grantId) {
   ["grantReqRestricted","grantReqReportReq","grantReqRenewable","grantReqMayReapply"].forEach(id => {
     const el = document.getElementById(id); if(el) el.checked = false;
   });
-  ["grantReqRestrictionRow","grantReqReportRow","grantReqRenewalRow"].forEach(id => {
+  ["grantReqRestrictionRow","grantReqReportRow","grantReqRenewalRow","grantReqDeclRenewalRow"].forEach(id => {
     const el = document.getElementById(id); if(el) el.style.display = "none";
   });
   document.getElementById("grantReqFollowUp").checked = false;
@@ -6247,8 +6296,10 @@ function openGrantRequestModalEdit(reqId, grantId) {
   document.getElementById("grantReqRenewable").checked = !!(r.is_renewable) && !isDeclined;
   const mayReapplyEl = document.getElementById("grantReqMayReapply");
   if (mayReapplyEl) mayReapplyEl.checked = !!(r.is_renewable) && isDeclined;
-  document.getElementById("grantReqRenewalDate").value = r.renewal_date || "";
-  document.getElementById("grantReqRenewalRow").style.display = r.is_renewable ? "" : "none";
+  // Awarded and Declined each have their own date field (distinct ids)
+  document.getElementById(isDeclined ? "grantReqDeclRenewalDate" : "grantReqRenewalDate").value = r.renewal_date || "";
+  document.getElementById("grantReqRenewalRow").style.display = (r.is_renewable && !isDeclined) ? "" : "none";
+  document.getElementById("grantReqDeclRenewalRow").style.display = (r.is_renewable && isDeclined) ? "" : "none";
   // Decline fields
   const declineReasonEl = document.getElementById("grantReqDeclineReason");
   const declineDateEl   = document.getElementById("grantReqDeclineDate");
@@ -6359,7 +6410,7 @@ function toggleGrantRenewalField() {
   const status = document.getElementById("grantReqStatus")?.value;
   const checkId = status === "Declined" ? "grantReqMayReapply" : "grantReqRenewable";
   const checked = document.getElementById(checkId)?.checked;
-  const row = document.getElementById("grantReqRenewalRow");
+  const row = document.getElementById(status === "Declined" ? "grantReqDeclRenewalRow" : "grantReqRenewalRow");
   if (row) row.style.display = checked ? "" : "none";
 }
 function toggleGrantEventField() {
@@ -6401,14 +6452,14 @@ async function saveGrantRequest() {
     is_restricted:   document.getElementById("grantReqRestricted").checked,
     restriction_desc: document.getElementById("grantReqRestricted").checked ? document.getElementById("grantReqRestriction").value.trim() : null,
     report_required: document.getElementById("grantReqReportReq").checked,
-    report_due:      document.getElementById("grantReqReportReq").checked ? document.getElementById("grantReqReportDate").value : null,
+    report_due:      document.getElementById("grantReqReportReq").checked ? (document.getElementById("grantReqReportDate").value || null) : null,
     is_renewable:    document.getElementById("grantReqStatus").value === "Declined"
                        ? document.getElementById("grantReqMayReapply")?.checked || false
                        : document.getElementById("grantReqRenewable").checked,
     renewal_date:    (document.getElementById("grantReqStatus").value === "Declined"
                        ? document.getElementById("grantReqMayReapply")?.checked
                        : document.getElementById("grantReqRenewable").checked)
-                       ? document.getElementById("grantReqRenewalDate").value : null,
+                       ? (document.getElementById(document.getElementById("grantReqStatus").value === "Declined" ? "grantReqDeclRenewalDate" : "grantReqRenewalDate").value || null) : null,
     decline_reason:  document.getElementById("grantReqStatus").value === "Declined" ? (document.getElementById("grantReqDeclineReason")?.value.trim() || null) : null,
     decline_date:    document.getElementById("grantReqStatus").value === "Declined" ? (document.getElementById("grantReqDeclineDate")?.value || null) : null,
     follow_up:       document.getElementById("grantReqFollowUp").checked,
@@ -6477,7 +6528,7 @@ Current focus: ${AI_CONFIG.current_focus || ""}`.trim();
 ${brandContext}
 
 Search for grants that are:
-1. Currently accepting applications or opening soon in 2026
+1. Currently accepting applications or opening soon (today is ${localDateStr(new Date())}; look for the current year and next year)
 2. Available to cancer support nonprofits OR general nonprofits in Illinois/Chicagoland
 3. From foundations, corporations, or government sources
 
@@ -6754,7 +6805,7 @@ Return ONLY a valid JSON array. No markdown, no text outside the array.`;
         <textarea id="gaAnswer_${i}" class="form-input form-textarea" rows="4" style="font-size:13px;margin-bottom:6px">${esc(a.answer || "")}</textarea>
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
           <span style="font-size:11px;color:var(--gray)">
-            Confidence: <strong style="color:${a.confidence === "High" ? "#065f46" : a.confidence === "Medium" ? "#92400e" : "#991b1b"}">${a.confidence || "—"}</strong>
+            Confidence: <strong style="color:${a.confidence === "High" ? "#065f46" : a.confidence === "Medium" ? "#92400e" : "#991b1b"}">${esc(a.confidence || "—")}</strong>
             ${a.note ? ` · <em>${esc(a.note)}</em>` : ""}
           </span>
           <button class="btn btn-outline btn-sm" onclick="copyOneGrantAnswer(${i})" style="font-size:11px">Copy</button>
@@ -6968,23 +7019,31 @@ async function handleSheetUpload(input) {
 }
 
 function parseCSVtoSheet(text) {
-  const lines = text.split(/\r?\n/).filter(l => l.trim());
-  if (!lines.length) throw new Error("Empty file");
-  // Simple CSV parse (handles quoted commas)
-  const parseRow = row => {
-    const cells = [];
-    let cur = "", inQ = false;
-    for (let i = 0; i < row.length; i++) {
-      const ch = row[i];
-      if (ch === '"') { inQ = !inQ; }
-      else if (ch === ',' && !inQ) { cells.push(cur.trim()); cur = ""; }
-      else { cur += ch; }
-    }
-    cells.push(cur.trim());
-    return cells;
-  };
-  _sheetHeaders = parseRow(lines[0]);
-  _sheetRows = lines.slice(1).map(parseRow);
+  if (!text || !text.trim()) throw new Error("Empty file");
+  text = text.replace(/^\uFEFF/, "");               // Excel's byte-order mark
+  // Full CSV parse: quoted commas, "" escaped quotes, and line breaks inside quoted cells
+  const rows = [];
+  let cur = "", row = [], inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQ) {
+      if (ch === '"') {
+        if (text[i+1] === '"') { cur += '"'; i++; } else inQ = false;
+      } else cur += ch;
+    } else if (ch === '"') inQ = true;
+    else if (ch === ",") { row.push(cur.trim()); cur = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i+1] === "\n") i++;
+      row.push(cur.trim()); cur = "";
+      if (row.some(c => c !== "")) rows.push(row);
+      row = [];
+    } else cur += ch;
+  }
+  row.push(cur.trim());
+  if (row.some(c => c !== "")) rows.push(row);
+  if (!rows.length) throw new Error("Empty file");
+  _sheetHeaders = rows[0];
+  _sheetRows = rows.slice(1);
 }
 
 async function parseXLSXtoSheet(file) {
@@ -6994,7 +7053,7 @@ async function parseXLSXtoSheet(file) {
       const s = document.createElement("script");
       s.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
       s.onload = resolve;
-      s.onerror = reject;
+      s.onerror = () => reject(new Error("Could not load the spreadsheet reader (are you offline?). Try a .csv file instead."));
       document.head.appendChild(s);
     });
   }
@@ -7209,7 +7268,7 @@ function saveCustomLink() {
   const desc = document.getElementById("customLinkDesc").value.trim();
   if (!name) { showToast("Name is required.", "error"); return; }
   if (!url)  { showToast("URL is required.", "error"); return; }
-  if (!url.startsWith("http")) url = "https://" + url;
+  if (!/^https?:\/\//i.test(url)) url = "https://" + url;
 
   const links = loadCustomLinks();
   if (_editingCustomLinkIdx !== null) {
@@ -7307,7 +7366,7 @@ function renderAssetPickerGrid() {
   if (!grid) return;
 
   let assets = [...ALL_ASSETS];
-  if (_assetPickerFolder !== "all") assets = assets.filter(a => (a.folder||"General") === _assetPickerFolder);
+  if (_assetPickerFolder !== "all") assets = assets.filter(a => { const f = a.folder || "General"; return f === _assetPickerFolder || f.startsWith(_assetPickerFolder + "/"); });
   if (_assetPickerMode === "photo") assets = assets.filter(a => a.file_type && a.file_type.startsWith("image/"));
 
   if (!assets.length) {
@@ -7404,13 +7463,24 @@ function startAutoRefresh() {
 async function manualRefresh() {
   const btn = document.getElementById("mktgRefreshBtn");
   if (btn) { btn.textContent = "↻ Refreshing…"; btn.disabled = true; }
-  await Promise.all([loadContent(), loadContentComments(), loadContentReviewers(), loadTasks(), loadDonations()]);
+  // Reload donations for the year (or all years) already on screen, not always the current year
+  const donReload = _donationsAllLoaded ? loadAllDonations() : loadDonations(_donationsLoadedYear || undefined);
+  await Promise.all([loadContent(), loadContentComments(), loadContentReviewers(), loadTasks(), donReload]);
   renderMarketing();
   updateMktgBadge();
   if (btn) { btn.textContent = "↻ Refresh"; btn.disabled = false; showToast("Content refreshed."); }
 }
 
 // ── Badge ─────────────────────────────────────────────────────
+// Content waiting on my review: I'm a reviewer, my status is pending, and the piece is In Review.
+// (Reviewer rows use `reviewer` and `status`; same rule as the nav badge.)
+function countMyPendingReviews(myName) {
+  return ALL_CONTENT_REVIEWERS.filter(r =>
+    r.reviewer === myName && r.status === "pending" &&
+    ALL_CONTENT.some(c => c.id === r.content_id && c.status === "In Review")
+  ).length;
+}
+
 function updateMktgBadge() {
   const myName = currentUser?.displayName || "";
   const count = ALL_CONTENT.filter(c => {
@@ -7637,7 +7707,7 @@ function contentCard(c, extraBadges = "") {
     "Posted":        ["#ede9fe","#5b21b6","🟣"],
   };
   const [sbg, sfg, sicon] = statusColors[c.status] || ["#f3f4f6","#374151","⚪"];
-  const statusBadge = `<span style="background:${sbg};color:${sfg};font-size:13px;font-weight:700;padding:4px 12px;border-radius:20px;white-space:nowrap">${sicon} ${c.status}</span>`;
+  const statusBadge = `<span style="background:${sbg};color:${sfg};font-size:13px;font-weight:700;padding:4px 12px;border-radius:20px;white-space:nowrap">${sicon} ${esc(c.status)}</span>`;
 
   // Channel display
   const channelDisplay = c.channel === "Facebook" || c.channel === "Instagram" || c.channel === "Facebook/Instagram"
@@ -7710,7 +7780,7 @@ function contentCard(c, extraBadges = "") {
             <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:4px">
               <span style="font-size:12px;color:var(--gray);font-weight:600">${esc(channelDisplay)}</span>
               ${c.event_name ? `<span style="font-size:12px;color:var(--gray)">· ${esc(c.event_name)}</span>` : ""}
-              ${c.post_date ? `<span style="font-size:12px;color:var(--gray)">· 📅 ${c.post_date}</span>` : `<span style="font-size:12px;color:#f59e0b">· No date set</span>`}
+              ${c.post_date ? `<span style="font-size:12px;color:var(--gray)">· 📅 ${esc(c.post_date)}</span>` : `<span style="font-size:12px;color:#f59e0b">· No date set</span>`}
             </div>
           </div>
           <div style="flex-shrink:0;text-align:right">
@@ -7949,8 +8019,8 @@ async function openContentDetail(contentId) {
   const datesEl = document.getElementById("cdDates");
   if (datesEl) {
     const parts = [];
-    if (c.review_deadline) parts.push(`🔍 Review deadline: <strong>${c.review_deadline}</strong>`);
-    if (c.post_date) parts.push(`📅 Post date: <strong>${c.post_date}</strong>`);
+    if (c.review_deadline) parts.push(`🔍 Review deadline: <strong>${esc(c.review_deadline)}</strong>`);
+    if (c.post_date) parts.push(`📅 Post date: <strong>${esc(c.post_date)}</strong>`);
     datesEl.innerHTML = parts.join(" &nbsp;·&nbsp; ");
     datesEl.style.display = parts.length ? "" : "none";
   }
@@ -8451,7 +8521,7 @@ async function saveNewContent(type, status) {
     content_text: contentText.trim() || null,
     file_link: document.getElementById("ctNewFileLink")?.value.trim() || null,
     event_name: document.getElementById("ctNewEvent")?.value || null,
-    event_year: new Date().getFullYear(),
+    event_year: eventYearFor(document.getElementById("ctNewEvent")?.value),
     reviewers: checkedReviewers,
     review_deadline: document.getElementById("ctNewReviewDeadline")?.value || null,
     post_date: document.getElementById("ctNewPostDate")?.value || null,
@@ -8536,7 +8606,7 @@ async function saveContent(status) {
     file_link: document.getElementById("ctFileLink").value.trim() || null,
     photo_url: photoUrl,
     event_name: document.getElementById("ctEvent").value || null,
-    event_year: new Date().getFullYear(),
+    event_year: eventYearFor(document.getElementById("ctEvent").value),
     reviewers: getCheckedReviewers(),
     review_deadline: document.getElementById("ctReviewDeadline").value || null,
     post_date: document.getElementById("ctPostDate").value || null,
@@ -8731,17 +8801,18 @@ function openEditAssetModal(assetId) {
   // Restore folder — may be "Brand", "General", or "Events/Cornhole/2026"
   const folderParts = (asset.folder || "General").split("/");
   const folderTop = folderParts[0] || "General";
+  const evFolder = parseEventFolder(asset.folder); // slash-safe event name and year
   document.getElementById("assetFolderTop").value = folderTop;
   if (folderTop === "Events") {
     const evSel2 = document.getElementById("assetFolderEvent");
     if (evSel2) {
       evSel2.innerHTML = `<option value="">— Select event —</option>` +
-        ALL_EVENTS_DATA.map(e => `<option value="${esc(e.name)}" ${folderParts[1]===e.name?"selected":""}>${esc(e.name)}</option>`).join("");
+        ALL_EVENTS_DATA.map(e => `<option value="${esc(e.name)}" ${evFolder && evFolder.event===e.name?"selected":""}>${esc(e.name)}</option>`).join("");
     }
     document.getElementById("assetFolderEventRow").style.display = "";
-    if (folderParts[1]) {
+    if (evFolder && evFolder.event) {
       const yrSel = document.getElementById("assetFolderYear");
-      if (yrSel && folderParts[2]) yrSel.value = folderParts[2];
+      if (yrSel && evFolder.year) setYearSelect(yrSel, evFolder.year);
       document.getElementById("assetFolderYearRow").style.display = "";
     }
   } else {
@@ -8856,7 +8927,6 @@ async function saveAsset() {
   const pathCat = checkedCats[0] || "general";
   const ext = file.name.split(".").pop().toLowerCase();
   const filePath = `assets/${pathCat}/${assetId}.${ext}`;
-  console.log("[saveAsset] Starting:", { name, category, fileSize: file.size, fileType: file.type });
   showToast("⏳ Uploading…");
   try {
     const signResult = await workerCall({
@@ -8865,7 +8935,6 @@ async function saveAsset() {
       bucket: "mybff-content",
       filePath
     });
-    console.log("[saveAsset] Sign result received:", !!signResult?.uploadUrl);
     if (!signResult?.uploadUrl || !signResult?.publicUrl) {
       throw new Error("Could not get upload URL: " + JSON.stringify(signResult));
     }
@@ -8928,6 +8997,22 @@ async function deleteAsset(id) {
 }
 
 
+function assetNavTo(pathJson) {
+  try { window._assetPath = JSON.parse(pathJson); } catch(e) { window._assetPath = []; }
+  renderAssetLibrary();
+}
+
+// Asset folders look like "Events/<event name>/<year>" or "Events/<event name>". An event name may itself
+// contain a slash ("Walk/Run"), so the event is everything after "Events/" except a trailing 4-digit year.
+function parseEventFolder(folder) {
+  const f = String(folder || "");
+  if (!f.startsWith("Events/")) return null;
+  const rest = f.slice(7);
+  const m = rest.match(/^(.*)\/(\d{4})$/);
+  if (m && m[1]) return { event: m[1], year: m[2] };
+  return { event: rest, year: "" };
+}
+
 function renderAssetLibrary() {
   const container = document.getElementById("mktgAssetLibrary");
   if (!container) return;
@@ -8956,9 +9041,8 @@ function renderAssetLibrary() {
     const isLast = i === crumbs.length - 1;
     if (isLast) return `<span style="color:var(--navy);font-weight:700">${esc(c)}</span>`;
     const targetPath = i === 0 ? [] : path.slice(0, i);
-    // Use single-quoted JSON for safe inline onclick attribute
-    const pathJSON = JSON.stringify(targetPath).replace(/"/g, "'");
-    return `<button onclick="window._assetPath=${pathJSON};renderAssetLibrary()" style="background:none;border:none;color:var(--gray);cursor:pointer;padding:0;font-size:14px;font-weight:600">${esc(c)}</button>
+    // Path travels in a data attribute (never inside the JS), so names with ' or " are safe
+    return `<button data-path="${esc(JSON.stringify(targetPath))}" onclick="assetNavTo(this.dataset.path)" style="background:none;border:none;color:var(--gray);cursor:pointer;padding:0;font-size:14px;font-weight:600">${esc(c)}</button>
             <span style="color:var(--gray);margin:0 4px">›</span>`;
   }).join("");
 
@@ -8967,17 +9051,13 @@ function renderAssetLibrary() {
 
   if (!path.length) {
     // ROOT — show top-level folder icons with counts
-    const assetSearch = document.getElementById("assetLibSearch")?.value?.toLowerCase() || "";
-    bodyHTML = `
-      <div style="margin-bottom:14px">
-        <input type="text" class="form-input" id="assetLibSearch" placeholder="Search assets…"
-          oninput="renderAssetLibrary()" style="max-width:300px" value="${esc(assetSearch)}">
-      </div>
+    const assetSearchRaw = document.getElementById("assetLibSearch")?.value || "";
+    const foldersHTML = `
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px">
       ${TOP_FOLDERS.map(f => {
         const count = ALL_ASSETS.filter(a => assetInPath(a, [f])).length;
         const icons = {Brand:"&#127942;",Events:"&#128197;",Newsletters:"&#128240;","Social Media Photos":"&#128247;",Grants:"&#128204;",Donations:"&#127873;",General:"&#128193;"};
-        return `<div onclick="window._assetPath=['${f}'];renderAssetLibrary()"
+        return `<div data-path="${esc(JSON.stringify([f]))}" onclick="assetNavTo(this.dataset.path)"
           class="card" style="padding:20px 14px;text-align:center;cursor:pointer;transition:box-shadow 0.15s"
           onmouseover="this.style.boxShadow='0 4px 16px rgba(0,0,0,0.12)'" onmouseout="this.style.boxShadow=''">
           <div style="font-size:44px;margin-bottom:8px">${icons[f]||"&#128193;"}</div>
@@ -8986,19 +9066,26 @@ function renderAssetLibrary() {
         </div>`;
       }).join("")}
       </div>`;
+    window._assetRootFoldersHTML = foldersHTML;
+    // The search box stays in place while typing; only #assetLibResults is redrawn (see assetLibSearchInput)
+    bodyHTML = `
+      <div style="margin-bottom:14px">
+        <input type="text" class="form-input" id="assetLibSearch" placeholder="Search assets…"
+          oninput="assetLibSearchInput()" style="max-width:300px" value="${esc(assetSearchRaw)}">
+      </div>
+      <div id="assetLibResults">${assetSearchRaw.trim() ? assetSearchResultsHTML(assetSearchRaw) : foldersHTML}</div>`;
 
   } else if (path[0] === "Events" && path.length === 1) {
     // EVENTS ROOT — show event subfolders + unknown bucket
     const eventNames = [...new Set(
       ALL_ASSETS
-        .filter(a => assetFolder(a).startsWith("Events/"))
-        .map(a => assetFolder(a).split("/")[1])
+        .map(a => (parseEventFolder(assetFolder(a)) || {}).event)
         .filter(Boolean)
     )];
     // Also show all known events from ALL_EVENTS_DATA that have assets
     const allEventNames = [...new Set([
       ...eventNames,
-      ...ALL_EVENTS_DATA.map(e => e.name).filter(n => ALL_ASSETS.some(a => assetFolder(a).startsWith("Events/"+n)))
+      ...ALL_EVENTS_DATA.map(e => e.name).filter(n => ALL_ASSETS.some(a => (parseEventFolder(assetFolder(a)) || {}).event === n))
     ])].sort();
 
     const unassigned = ALL_ASSETS.filter(a => assetFolder(a) === "Events");
@@ -9006,7 +9093,7 @@ function renderAssetLibrary() {
     bodyHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px">
       ${allEventNames.map(ev => {
         const count = ALL_ASSETS.filter(a => assetInPath(a, ["Events", ev])).length;
-        return `<div onclick="window._assetPath=['Events','${ev.replace(/'/g,"\\'")}'];renderAssetLibrary()"
+        return `<div data-path="${esc(JSON.stringify(["Events", ev]))}" onclick="assetNavTo(this.dataset.path)"
           class="card" style="padding:20px 14px;text-align:center;cursor:pointer;transition:box-shadow 0.15s"
           onmouseover="this.style.boxShadow='0 4px 16px rgba(0,0,0,0.12)'" onmouseout="this.style.boxShadow=''">
           <div style="font-size:44px;margin-bottom:8px">&#128197;</div>
@@ -9026,9 +9113,9 @@ function renderAssetLibrary() {
     const evName = path[1];
     const years = [...new Set(
       ALL_ASSETS
-        .filter(a => assetFolder(a).startsWith("Events/"+evName+"/"))
-        .map(a => assetFolder(a).split("/")[2])
-        .filter(Boolean)
+        .map(a => parseEventFolder(assetFolder(a)))
+        .filter(pf => pf && pf.event === evName && pf.year)
+        .map(pf => pf.year)
     )].sort((a,b) => b-a); // newest first
 
     const unassigned = ALL_ASSETS.filter(a => assetFolder(a) === "Events/"+evName);
@@ -9036,7 +9123,7 @@ function renderAssetLibrary() {
     bodyHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px">
       ${years.map(yr => {
         const count = ALL_ASSETS.filter(a => assetFolder(a) === "Events/"+evName+"/"+yr).length;
-        return `<div onclick="window._assetPath=['Events','${evName.replace(/'/g,"\\'")}','${yr}'];renderAssetLibrary()"
+        return `<div data-path="${esc(JSON.stringify(["Events", evName, String(yr)]))}" onclick="assetNavTo(this.dataset.path)"
           class="card" style="padding:20px 14px;text-align:center;cursor:pointer;transition:box-shadow 0.15s"
           onmouseover="this.style.boxShadow='0 4px 16px rgba(0,0,0,0.12)'" onmouseout="this.style.boxShadow=''">
           <div style="font-size:44px;margin-bottom:8px">&#128197;</div>
@@ -9073,6 +9160,21 @@ function renderAssetLibrary() {
     </div>
     ${bodyHTML}
   `;
+}
+
+function assetSearchResultsHTML(term) {
+  const t = String(term || "").trim().toLowerCase();
+  const hits = ALL_ASSETS.filter(a =>
+    [a.name, a.tags, a.folder, a.notes].some(v => String(v || "").toLowerCase().includes(t)));
+  if (!hits.length) return `<div style="text-align:center;padding:32px;color:var(--gray);font-size:13px">No assets match "${esc(term.trim())}".</div>`;
+  return renderAssetGrid(hits);
+}
+
+function assetLibSearchInput() {
+  const inp = document.getElementById("assetLibSearch");
+  const box = document.getElementById("assetLibResults");
+  if (!inp || !box) return;
+  box.innerHTML = inp.value.trim() ? assetSearchResultsHTML(inp.value) : (window._assetRootFoldersHTML || "");
 }
 
 function renderAssetGrid(assets) {
@@ -9420,7 +9522,8 @@ function renderAISettings() {
 async function checkCampaignExpiry() {
   if (!AI_CONFIG.campaign_expires) return;
   const today = (d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`)(new Date());
-  if (AI_CONFIG.campaign_expires > today) return;
+  // The campaign runs through its expiry date; it is cleared the day AFTER
+  if (AI_CONFIG.campaign_expires >= today) return;
   // Campaign has expired — clear campaign fields silently
   const cleared = {
     current_focus: null,
@@ -9429,13 +9532,15 @@ async function checkCampaignExpiry() {
     campaign_messages: null,
     updated_at: new Date().toISOString()
   };
+  // Also switch off the "use in this campaign" flags (org name, stats, per-event) that exist in the config
+  ["campaign_org_name","campaign_stats","campaign_event_cornhole","campaign_event_trivia","campaign_event_walk_run","campaign_event_golf","campaign_event_super_bowl_squares"]
+    .forEach(k => { if (Object.prototype.hasOwnProperty.call(AI_CONFIG, k) && AI_CONFIG[k]) cleared[k] = false; });
   try {
     if (AI_CONFIG.id) {
       await sbUpdate("MyBFFAIConfig", AI_CONFIG.id, cleared, "id");
     }
     Object.assign(AI_CONFIG, cleared);
     showToast("&#127987; Campaign context expired and has been cleared.", "success");
-    console.log("[CampaignExpiry] Cleared expired campaign context for:", AI_CONFIG.campaign_expires);
   } catch(e) {
     console.warn("[CampaignExpiry] Could not auto-clear:", e.message);
   }
@@ -9589,7 +9694,7 @@ async function analyzeLibraryItem(itemId) {
     // Truncate long debug messages so they don't break layout
     const display = msg.length > 200 ? msg.substring(0, 200) + "…" : msg;
     if (debugEl) { debugEl.textContent = display; debugEl.style.color = color || "var(--gray)"; }
-    console.log("[Analyze]", msg);
+    // (debug line shown in the list item)
   };
 
   setDebug("🔍 Starting analysis...");
@@ -9667,8 +9772,7 @@ Return ONLY a valid JSON array — even if empty, return []. Never return blank.
     }
 
     // Log full response to console for diagnosis
-    console.log("[Analyze] Full worker response:", JSON.stringify(rawResult));
-    setDebug(`📥 Got response (${JSON.stringify(rawResult).length} chars). rawLength: ${rawResult?.rawLength || "n/a"}`);
+      setDebug(`📥 Got response (${JSON.stringify(rawResult).length} chars). rawLength: ${rawResult?.rawLength || "n/a"}`);
 
     if (rawResult?.error) {
       setDebug("❌ API error: " + rawResult.error, "#dc2626");
@@ -9744,7 +9848,7 @@ function renderIntakeModal() {
             <span style="font-weight:700;font-size:13px;text-transform:uppercase;letter-spacing:.5px">${esc(s.field)}</span>
             ${mappedField && mappedField !== s.field ? `<span style="font-size:11px;color:#065f46;background:#d1fae5;padding:1px 6px;border-radius:20px;margin-left:6px">→ saves to: ${esc(FIELD_LABELS[mappedField]||mappedField)}</span>` : ""}
             ${!mappedField ? `<span style="font-size:11px;color:#92400e;background:#fef3c7;padding:1px 6px;border-radius:20px;margin-left:6px">⚠️ no matching field — copy manually</span>` : ""}
-            <span style="background:${confBg};color:${confColor};padding:1px 7px;border-radius:20px;font-size:11px;font-weight:600;margin-left:8px">${s.confidence}</span>
+            <span style="background:${confBg};color:${confColor};padding:1px 7px;border-radius:20px;font-size:11px;font-weight:600;margin-left:8px">${esc(s.confidence)}</span>
             ${s.conflict ? `<span style="background:#fee2e2;color:#991b1b;padding:1px 7px;border-radius:20px;font-size:11px;font-weight:600;margin-left:4px">⚠️ Conflict</span>` : ""}
             ${isApproved ? `<span style="background:#d1fae5;color:#065f46;padding:1px 7px;border-radius:20px;font-size:11px;font-weight:600;margin-left:4px">✅ Accepted</span>` : ""}
           </div>
@@ -9760,15 +9864,16 @@ function renderIntakeModal() {
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
             <div style="display:flex;align-items:center;gap:4px;font-size:12px">
               <label style="color:var(--gray)">Save to:</label>
-              <select id="intake-field-${i}" style="font-size:12px;padding:2px 6px;border:1px solid var(--border);border-radius:4px;background:white">
+              <select id="intake-field-${i}" onchange="syncIntakeAction(${i})" style="font-size:12px;padding:2px 6px;border:1px solid var(--border);border-radius:4px;background:white">
                 ${INTAKE_FIELDS.map(f => `<option value="${f}" ${(mappedField||"")===f?"selected":""}>${FIELD_LABELS[f]||f}</option>`).join("")}
               </select>
             </div>
             <div style="display:flex;align-items:center;gap:4px;font-size:12px">
               <label style="color:var(--gray)">Action:</label>
               <select id="intake-action-${i}" style="font-size:12px;padding:2px 6px;border:1px solid var(--border);border-radius:4px;background:white">
-                <option value="append" selected>Append</option>
-                <option value="replace">Replace</option>
+                ${INTAKE_SINGLE_VALUE_FIELDS.includes(mappedField||"")
+                  ? `<option value="replace" selected>Replace</option>`
+                  : `<option value="append" selected>Append</option><option value="replace">Replace</option>`}
               </select>
             </div>
             ${existing ? `<div style="font-size:11px;color:var(--gray)">Current: ${esc(String(existing).substring(0,60))}${String(existing).length>60?"...":""}</div>` : ""}
@@ -9785,7 +9890,11 @@ function renderIntakeModal() {
     if (allDone) {
       if (isAssetItem) {
         // Asset Library item — auto-remove from Brand Library silently then show Done
-        removeAssetFromBrandLibrary(window._aiIntakeItem.id, true /* silent */);
+        // once per item: a re-render must not repeat the database write
+        if (window._aiRemovedAssetId !== window._aiIntakeItem.id) {
+          window._aiRemovedAssetId = window._aiIntakeItem.id;
+          removeAssetFromBrandLibrary(window._aiIntakeItem.id, true /* silent */).catch(e => logFail("Removing from Brand Library", e, false));
+        }
         footerEl.innerHTML = `
           <button class="btn btn-outline" onclick="closeModal('aiIntakeModal')">Close</button>
           <button class="btn btn-gold" onclick="window._aiIntakeSuggestions=[];closeModal('aiIntakeModal');renderAISettings();">✅ Done</button>`;
@@ -9806,6 +9915,20 @@ function renderIntakeModal() {
         <button class="btn btn-gold" onclick="approveAllSuggestions()">⚡ Accept All High Confidence</button>`;
     }
   }
+}
+
+// Fields that hold ONE value (a date, a dropdown choice, a short label). These can only be
+// replaced; appending would build an invalid value such as "2026-05-01\n\n2026-06-01".
+const INTAKE_SINGLE_VALUE_FIELDS = ["tone_formal","tone_serious","tone_inspire","emoji","active_event","campaign_expires","years"];
+
+// When the "Save to" field changes, offer only the actions that make sense for it.
+function syncIntakeAction(i) {
+  const f = document.getElementById("intake-field-"+i)?.value || "";
+  const sel = document.getElementById("intake-action-"+i);
+  if (!sel) return;
+  sel.innerHTML = INTAKE_SINGLE_VALUE_FIELDS.includes(f)
+    ? `<option value="replace" selected>Replace</option>`
+    : `<option value="append" selected>Append</option><option value="replace">Replace</option>`;
 }
 
 // All valid Brand Brain field names for the field assignment dropdown
@@ -10006,7 +10129,16 @@ async function approveSuggestion(i) {
   }
 
   // Replace vs Append
-  const action = document.getElementById("intake-action-"+i)?.value || "replace";
+  let action = document.getElementById("intake-action-"+i)?.value || "replace";
+  if (INTAKE_SINGLE_VALUE_FIELDS.includes(dbField)) action = "replace";
+  // Check the value fits the field before anything is written
+  if (dbField === "campaign_expires" && !/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+    showToast("Campaign Expires needs a date written YYYY-MM-DD (for example 2026-08-08). Edit the value and try again.", "error"); return;
+  }
+  const domSel = document.getElementById(FIELD_DOM_ID[dbField] || "");
+  if (domSel && domSel.tagName === "SELECT" && ![...domSel.options].some(o => (o.value || o.text) === val)) {
+    showToast(`"${val}" is not one of the choices for ${FIELD_LABELS[dbField] || dbField}. Pick the Save to field again or edit the value.`, "error"); return;
+  }
   const existingVal = AI_CONFIG[dbField] || "";
   const finalVal = (action === "append" && existingVal)
     ? existingVal.trim() + "\n\n" + val
@@ -10106,10 +10238,10 @@ function openSaveToAssetModal() {
   // Populate event dropdown from ALL_EVENTS
   const eventSel = document.getElementById("sta_event");
   eventSel.innerHTML = `<option value="">— Select event —</option>`;
-  (ALL_EVENTS || []).forEach(ev => {
+  (ALL_EVENTS_DATA || []).forEach(ev => {
     const opt = document.createElement("option");
-    opt.value = ev.name || ev.id;
-    opt.textContent = ev.name || ev.id;
+    opt.value = ev.name;
+    opt.textContent = ev.name;
     eventSel.appendChild(opt);
   });
   openModal("saveToAssetModal");
@@ -10201,6 +10333,19 @@ async function saveLibraryItemToAsset() {
       if (forAI) {
         AI_FILE_CACHE.set(assetId, { base64: cached.base64, mediaType: fileType, name: cached.name });
       }
+    } else {
+      // URL-only Brand Library item: keep it as a link asset BEFORE the library item is removed,
+      // so nothing is lost.
+      const linkRow = {
+        id: genId(), name, category, event_name: eventName,
+        file_url: libItem.url, file_path: null,
+        file_type: "URL", file_size: null,
+        tags, notes, for_ai: forAI,
+        created_by: currentUser?.displayName || "",
+        created_at: now
+      };
+      await sbInsert("MyBFFAssets", linkRow);
+      ALL_ASSETS.unshift(linkRow);
     }
 
     // Remove from AI_LIBRARY + Supabase MyBFFAILibrary
@@ -10210,7 +10355,7 @@ async function saveLibraryItemToAsset() {
 
     closeModal("saveToAssetModal");
     closeModal("aiIntakeModal");
-    showToast(`✅ Saved to Asset Library${hasStoredFile ? "" : " (metadata only — no file stored)"}.`);
+    showToast(`✅ Saved to Asset Library${hasStoredFile ? "" : " (saved as a link — no file stored)"}.`);
     renderAssetLibrary();
     renderAISettings();
   } catch(e) {
@@ -10248,7 +10393,8 @@ function openAnalyzeDocModal() {
       const icon = isPdf ? "📄" : "📁";
       return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px;border-radius:6px;cursor:pointer;border:2px solid transparent"
         id="adAssetRow-${esc(a.id)}"
-        onclick="selectAnalyzeAsset('${esc(a.id)}','${esc(a.name)}','${esc(a.category)}')">
+        data-aid="${esc(a.id)}" data-name="${esc(a.name)}" data-cat="${esc(a.category||"")}"
+        onclick="selectAnalyzeAsset(this.dataset.aid,this.dataset.name,this.dataset.cat)">
         <div>
           <div style="font-weight:600;font-size:13px">${icon} ${esc(a.name)}</div>
           <div style="font-size:11px;color:var(--gray)">${catInfo.label}${a.event_name ? " · " + esc(a.event_name) : ""}</div>
@@ -10340,25 +10486,32 @@ async function runAnalyzeDoc() {
     if (!asset) { showToast("Asset not found.", "error"); return; }
     // Ensure it's flagged for_ai so it appears in Brand Library list
     if (!asset.for_ai) {
-      await sbUpdate("MyBFFAssets", assetId, { for_ai: true }, "id");
-      asset.for_ai = true;
+      try {
+        await sbUpdate("MyBFFAssets", assetId, { for_ai: true }, "id");
+        asset.for_ai = true;
+      } catch(e) { logFail("flag asset for AI", e, true); return; }
     }
     closeModal("analyzeDocModal");
     window._analyzeContextTags = contextTags;
     if (!AI_FILE_CACHE.has(assetId) && asset.file_url) {
       showToast("Loading file for analysis…");
-      fetch(asset.file_url)
-        .then(r => r.blob())
-        .then(blob => {
+      const MAX_ANALYZE_BYTES = 20 * 1024 * 1024; // keep within what the AI request can carry
+      try {
+        const r = await fetch(asset.file_url);
+        if (!r.ok) throw new Error("the file could not be downloaded (HTTP " + r.status + ")");
+        const blob = await r.blob();
+        if (blob.size > MAX_ANALYZE_BYTES) throw new Error("the file is " + (blob.size/1048576).toFixed(1) + " MB; the limit for analysis is 20 MB");
+        const dataUrl = await new Promise((resolve, reject) => {
           const reader = new FileReader();
-          reader.onload = e => {
-            const b64 = e.target.result.split(",")[1];
-            AI_FILE_CACHE.set(assetId, { base64: b64, mediaType: blob.type, name: asset.name });
-            analyzeLibraryItem(assetId);
-          };
+          reader.onload = e => resolve(e.target.result);
+          reader.onerror = () => reject(new Error("the file could not be read"));
           reader.readAsDataURL(blob);
-        })
-        .catch(e => showToast("Could not load file: " + e.message, "error"));
+        });
+        AI_FILE_CACHE.set(assetId, { base64: String(dataUrl).split(",")[1], mediaType: blob.type, name: asset.name });
+        analyzeLibraryItem(assetId);
+      } catch(e) {
+        showToast("Could not load file for analysis: " + e.message, "error");
+      }
     } else {
       analyzeLibraryItem(assetId);
     }
@@ -10583,7 +10736,7 @@ const HELP_DATA = [
       },
       {
         q: "Can I delete a donation record?",
-        a: `Only Admin users (Ed and Kris) can delete records. Find the record and click the red <strong>Del</strong> button. You will be asked to confirm. Standard users do not see the delete button.
+        a: `Admins and Editors can delete any record. Contributors can delete records they created themselves. Members cannot delete. Find the record and click the red <strong>Del</strong> button. You will be asked to confirm.
             <div class="help-note">⚠️ Deletions cannot be undone. If you are unsure, edit the record instead.</div>`
       },
       {
@@ -10620,7 +10773,7 @@ const HELP_DATA = [
     items: [
       {
         q: "What events are in the system?",
-        a: `The current events are <strong>Cornhole</strong> (amber), <strong>Golf Tournament</strong> (green), <strong>Trivia</strong> (blue), <strong>Walk</strong> (pink), <strong>Holiday</strong> (red), and <strong>Signature Event</strong> (purple). Each event has its own color that appears on all badges throughout the app — on the Donations page, Vendors page, Pickup Tasks, and everywhere else — making it easy to tell events apart at a glance.`
+        a: `Your events are managed on the <strong>Admin</strong> tab under Events, so the list there is always the current one. Each event type has its own color that appears on badges throughout the app — on the Donations page, Vendors page, Pickup Tasks, and everywhere else — making it easy to tell events apart at a glance.`
       },
       {
         q: "How do I set the date for an event?",
@@ -10809,7 +10962,8 @@ function filterHelp() {
   document.querySelectorAll(".help-item").forEach(el => {
     const text = el.textContent.toLowerCase();
     el.classList.toggle("hidden", q.length > 0 && !text.includes(q));
-    if (q.length > 0 && text.includes(q)) el.classList.add("open");
+    if (q.length > 0) el.classList.toggle("open", text.includes(q));
+    else el.classList.remove("open");          // search cleared: collapse everything again
   });
   document.querySelectorAll(".help-category").forEach(cat => {
     const visible = [...cat.querySelectorAll(".help-item")].some(el => !el.classList.contains("hidden"));
@@ -10827,6 +10981,12 @@ function navigateToMyTaskDonation(linkedId) {
   setTimeout(() => {
     viewDonation(linkedId);
   }, 150);
+}
+
+function openEventFromMyTasks(eventName) {
+  closeModal("myTasksModal");
+  showPageNav("events");
+  setTimeout(() => showEventDetail(eventName), 80);
 }
 
 function navigateToMyTaskDonationByName(linkedName) {
@@ -10849,8 +11009,8 @@ function openMyTasksModal() {
     return da.localeCompare(db);
   });
 
-  const eventTasks = myTasks.filter(t => t.event_name && !t.linked_type);
-  const quickTasks = myTasks.filter(t => t.linked_type && (!t.event_name || t.event_name === ""));
+  const eventTasks = myTasks.filter(isChecklistTask);
+  const quickTasks = myTasks.filter(t => !isChecklistTask(t));
   const today = (d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`)(new Date());
 
   function taskRow(t, isEvent) {
@@ -10872,17 +11032,17 @@ function openMyTasksModal() {
     let navBtn = "";
     if (isEvent) {
       navBtn = `<button class="btn btn-outline btn-sm" style="font-size:11px;padding:3px 8px"
-        onclick="closeModal('myTasksModal');showPageNav('events');setTimeout(()=>showEventDetail(${JSON.stringify(t.event_name)}),80)">
+        data-ev="${esc(t.event_name)}" onclick="openEventFromMyTasks(this.dataset.ev)">
         → View Event
       </button>`;
     } else if (t.linked_type === "Donation" && t.linked_id) {
       navBtn = `<button class="btn btn-outline btn-sm" style="font-size:11px;padding:3px 8px"
-        onclick='navigateToMyTaskDonation(${JSON.stringify(t.linked_id)})'>
+        data-id="${esc(t.linked_id)}" onclick="navigateToMyTaskDonation(this.dataset.id)">
         → View Donation
       </button>`;
     } else if (t.linked_type === "Donation" && t.linked_name) {
       navBtn = `<button class="btn btn-outline btn-sm" style="font-size:11px;padding:3px 8px"
-        onclick='navigateToMyTaskDonationByName(${JSON.stringify(t.linked_name)})'>
+        data-name="${esc(t.linked_name)}" onclick="navigateToMyTaskDonationByName(this.dataset.name)">
         → View Donation
       </button>`;
     } else if (t.linked_type === "Grant") {
@@ -10972,7 +11132,7 @@ function openAssignedTaskEditor(taskId) {
   if (!t) { showToast("Task not found — it may have been deleted.", "error"); return; }
   // Checklist items (event-linked) use the event task editor; everything else
   // (Donation/Grant/Marketing/General quick-assign tasks) uses the quick-task editor.
-  if (t.event_name && !t.linked_type) {
+  if (isChecklistTask(t)) {
     openEditTaskModal(taskId);
   } else {
     openEditQuickTaskModal(taskId);
@@ -11088,7 +11248,9 @@ function renderLetterAssetPicker() {
     const folderVal = a.folder || "";
     if (folderVal === prefix) { filesHere.push(a); return; }
     const remainder = prefix ? folderVal.slice(prefix.length + 1) : folderVal;
-    const nextSegment = remainder.split("/")[0];
+    // Under "Events", an event name that contains "/" is still one folder
+    const evParsed = prefix === "Events" ? parseEventFolder(folderVal) : null;
+    const nextSegment = evParsed ? evParsed.event : remainder.split("/")[0];
     if (nextSegment) childFolders.add(nextSegment);
   });
 
@@ -11257,7 +11419,13 @@ async function generateLetterPDF() {
       y -= logoSize + 10;
     }
 
+    // Standard PDF fonts only draw Latin-1 characters (plus a few typographic ones); anything else
+    // (emoji, other alphabets, tabs, stray line breaks) would make the whole PDF fail to build.
+    let replacedChars = 0;
+    const pdfSafe = t => String(t).replace(/\s+/g, " ").replace(/[^\x20-\x7E\xA0-\xFF\u2018\u2019\u201C\u201D\u2013\u2014\u2026\u2022\u20AC\u2122]/gu, () => { replacedChars++; return "?"; });
+
     const drawWrapped = (text, opts = {}) => {
+      text = pdfSafe(text);
       const { size = 11, bold = false, italic = false, gapAfter = 16 } = opts;
       const useFont = bold ? fontBold : italic ? fontItalic : font;
       const maxWidth = 612 - marginX * 2;
@@ -11331,7 +11499,9 @@ async function generateLetterPDF() {
     a.remove();
     URL.revokeObjectURL(url);
 
-    showToast("✅ Letter PDF downloaded.");
+    showToast(replacedChars
+      ? `✅ Letter PDF downloaded. ${replacedChars} character(s) the PDF font can't print (emoji or non-Latin letters) were shown as "?" — check the letter.`
+      : "✅ Letter PDF downloaded.");
   } catch(e) {
     console.error("generateLetterPDF:", e);
     showToast("Error creating PDF: " + e.message, "error");
@@ -11470,7 +11640,7 @@ async function saveQuickTask() {
       assigned_to: assignTo,
       due_date:    dueDate || null,
       status:      status,
-      linked_type: cat === "General" ? null : cat,
+      linked_type: cat,
       linked_id:   linked || null,
       linked_name: linkedName || null,
       updated_at:  new Date().toISOString(),
@@ -11528,7 +11698,11 @@ function renderSocialQueue() {
   const usedIdeas   = ALL_NL_IDEAS.filter(r => r.status !== "Queued");
 
   // Search
-  const searchVal = (document.getElementById("socialQueueSearch")?.value || "").toLowerCase();
+  const prevInput = document.getElementById("socialQueueSearch");
+  const hadFocus = prevInput && document.activeElement === prevInput;
+  const caret = prevInput ? prevInput.selectionStart : null;
+  const rawSearch = prevInput?.value || "";
+  const searchVal = rawSearch.toLowerCase();
   const filtered  = searchVal
     ? queuedIdeas.filter(i => (i.title||"").toLowerCase().includes(searchVal) || (i.notes||"").toLowerCase().includes(searchVal))
     : queuedIdeas;
@@ -11540,7 +11714,7 @@ function renderSocialQueue() {
     </div>
     <div style="margin-bottom:16px">
       <input type="text" class="form-input" id="socialQueueSearch" placeholder="Search ideas…"
-        oninput="renderSocialQueue()" style="max-width:320px">
+        oninput="renderSocialQueue()" style="max-width:320px" value="${esc(rawSearch)}">
     </div>
     ${filtered.length === 0 ? `<div style="font-size:13px;color:var(--gray);padding:24px 0;text-align:center">
       ${queuedIdeas.length === 0 ? "No ideas queued yet. Add ideas from your team to pull into monthly content generation." : "No ideas match your search."}
@@ -11570,6 +11744,11 @@ function renderSocialQueue() {
         </div>
       </details>` : ""}
   `;
+  // Keep typing where it was: the box was just redrawn, so put focus and caret back
+  if (hadFocus) {
+    const inp = document.getElementById("socialQueueSearch");
+    if (inp) { inp.focus(); try { inp.setSelectionRange(caret, caret); } catch(_) {} }
+  }
 }
 
 // ── Mark as Used modal ────────────────────────────────────
@@ -11677,7 +11856,7 @@ function renderNLQueue() {
               <div>
                 <div style="font-weight:600;font-size:14px">${esc(q.person_name)}</div>
                 <div style="font-size:11px;color:var(--gray);margin-top:2px">
-                  ${q.qa_pairs ? JSON.parse(q.qa_pairs).length : "?"} Q&amp;A pairs · Added ${fmtDate(q.created_at?.split("T")[0])}
+                  ${nlQAPairCount(q)} Q&amp;A pairs · Added ${fmtDate(q.created_at?.split("T")[0])}
                 </div>
                 <span style="background:#d1fae5;color:#065f46;font-size:10px;padding:1px 8px;border-radius:20px;font-weight:700;margin-top:4px;display:inline-block">QUEUED</span>
               </div>
@@ -11732,6 +11911,10 @@ function renderNLQueue() {
 
 // ── Copy Q&A for newsletter ───────────────────────────────
 // Returns the pairs marked "include" (falls back to all pairs if none are marked)
+function nlQAPairCount(rec) {
+  try { const p = typeof rec.qa_pairs === "string" ? JSON.parse(rec.qa_pairs) : rec.qa_pairs; return Array.isArray(p) ? p.length : "?"; }
+  catch(e) { return "?"; }
+}
 function nlQAPairsForCopy(rec) {
   let pairs = [];
   try { pairs = typeof rec.qa_pairs === "string" ? JSON.parse(rec.qa_pairs) : (rec.qa_pairs || []); } catch(e) { console.warn("qa_pairs is not valid JSON; showing none:", e); }
@@ -11902,7 +12085,7 @@ async function saveNLIdea() {
   let   url   = document.getElementById("nlIdeaUrl").value.trim();
   const notes = document.getElementById("nlIdeaNotes").value.trim();
   if (!text) { showToast("Idea text is required.", "error"); return; }
-  if (url && !url.startsWith("http")) url = "https://" + url;
+  if (url && !/^https?:\/\//i.test(url)) url = "https://" + url;
   const row = {
     id:         _editingNLIdeaId || genId(),
     title:      text,
@@ -11958,7 +12141,7 @@ async function saveNLArticle() {
   const notes = document.getElementById("nlArticleNotes").value.trim();
   if (!title) { showToast("Title is required.", "error"); return; }
   if (!url)   { showToast("URL is required.", "error"); return; }
-  if (!url.startsWith("http")) url = "https://" + url;
+  if (!/^https?:\/\//i.test(url)) url = "https://" + url;
   const row = {
     id:         _editingNLArticleId || genId(),
     title, url, notes,
@@ -12128,8 +12311,9 @@ function _populateMonthSelects() {
 }
 
 function _initSequenceDefaults() {
-  const next = new Date();
-  next.setMonth(next.getMonth() + 1);
+  const now0 = new Date();
+  // Build from day 1 so the 29th-31st can't overflow into the month after next.
+  const next = new Date(now0.getFullYear(), now0.getMonth() + 1, 1);
   const m = next.getMonth() + 1;
   const y = next.getFullYear();
   ['aiSeqMonth','aiNLMonth'].forEach(id => {
@@ -12618,6 +12802,7 @@ async function sendToClaudeForContent(prompt, maxTokens = 1000) {
 
 function openAISequenceModal() {
   if (!document.getElementById('aiSequenceModal')) initAIContentModule();
+  _initSequenceDefaults(); // recompute 'next month' each time the modal opens
   _aiSeq.posts = [];
   _aiSeq.accepted = new Set();
   document.getElementById('aiSeqResults').style.display = 'none';
@@ -12692,7 +12877,6 @@ async function generateMonthlySequence() {
       const preview = result ? result.substring(0, 500) : '(empty response — the Worker returned nothing)';
       showAISeqError(`Could not parse the schedule the AI returned.\n\nParse error: ${parseErr.message}\n\nRaw response (first 500 chars):\n${preview}`);
       console.error('Sequence parse error:', parseErr.message);
-      console.log('Raw response:', result);
       btn.disabled = false;
       btn.textContent = 'Generate Schedule';
       return;
@@ -12726,7 +12910,9 @@ function showAISeqError(message) {
 function _getEventsForMonth(month, year) {
   if (!Array.isArray(ALL_EVENTS_DATA)) return [];
   return ALL_EVENTS_DATA.filter(ev => {
-    const d = new Date(ev.date);
+    const ds = ev.event_date || ev.date;           // rows store event_date (YYYY-MM-DD)
+    if (!ds) return false;
+    const d = new Date(String(ds).substring(0,10) + "T12:00:00");  // local noon: no UTC month-edge shift
     return d.getMonth() + 1 === month && d.getFullYear() === year;
   });
 }
@@ -12975,6 +13161,7 @@ function openAINewsletterModal() {
   _aiNL.selectedQAId = null;
   _aiNL.selectedArticleId = null;
 
+  _initSequenceDefaults();
   _nlGoToStep(1);
 
   ['aiNLSec1Text','aiNLSec2Text','aiNLSec3Text'].forEach(id => {
@@ -13059,7 +13246,10 @@ function _buildNLEventChecklist() {
   container.innerHTML = '';
 
   const events = Array.isArray(ALL_EVENTS_DATA) ? ALL_EVENTS_DATA : [];
-  if (events.length === 0) {
+  // Only events that haven't happened yet; checkbox ids keep the event's index in ALL_EVENTS_DATA
+  const todayStr = localDateStr(new Date());
+  const isUpcoming = ev => ev && ev.event_date && String(ev.event_date).slice(0,10) >= todayStr;
+  if (!events.some(isUpcoming)) {
     container.innerHTML = '<span style="font-size:.82rem;color:#888;">No upcoming events found in the system.</span>';
     return;
   }
@@ -13075,6 +13265,7 @@ function _buildNLEventChecklist() {
   container.appendChild(allRow);
 
   events.forEach((ev, i) => {
+    if (!isUpcoming(ev)) return;
     const label = document.createElement('label');
     label.style.cssText = 'display:flex;align-items:center;gap:.5rem;font-size:.85rem;cursor:pointer;';
     label.innerHTML = `
