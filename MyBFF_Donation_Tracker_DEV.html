@@ -6329,11 +6329,11 @@ function renderProgFriends() {
   if (_progNoDatesOnly) list = list.filter(noDates);
   const showOwner = PROG_ME.canSeeAll && _progFilter !== "mine";
   const groups = progGroupRelated(list);
-  box.innerHTML = bar + groups.map(g => g.map((f, gi) => {
+  box.innerHTML = bar + groups.map(g => { const wrap = inner => g.length > 1 ? `<div class="progFamily" style="margin:14px 0;border:2px solid #a5b4fc;border-radius:10px;background:#f5f7ff;overflow:hidden"><div style="background:#e0e7ff;color:#3730a3;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:4px 12px">&#128106; Related Friends</div>${inner}</div>` : inner; return wrap(g.map((f, gi) => {
     const dates = PROG_DATES.filter(d => d.friend_id === f.id);
     const links = progRelFor(f.id);
     const inGroup = g.length > 1;
-    return `<div style="border-top:${inGroup && gi > 0 ? "1px dashed var(--border)" : "1px solid var(--border)"};padding:12px 0 12px ${inGroup ? "10px" : "0"};${inGroup ? "border-left:3px solid #c7d2fe;background:#fafaff" : ""}">
+    return `<div style="border-top:${inGroup ? (gi > 0 ? "1px dashed #c7d2fe" : "none") : "1px solid var(--border)"};padding:12px ${inGroup ? "12px" : "0"}">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
         <div><strong style="font-size:15px">${esc(progLabel(f))}</strong>
           ${f.deceased ? ` <span class="badge" style="background:#e5e7eb;color:#374151">Deceased</span>` : ""}
@@ -6357,7 +6357,7 @@ function renderProgFriends() {
           <a href="#" style="margin-left:4px;color:#991b1b" data-act="deldate" data-id="${esc(d.id)}" onclick="progClick(this);return false">&#10005;</a></span>`).join("")
           : `<span style="font-size:12px;color:var(--gray)">No dates yet.</span>`}
       </div></div>`;
-  }).join("")).join("");
+  }).join("")); }).join("");
 }
 
 function progOpenRelModal(friendId) {
