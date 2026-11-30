@@ -1779,7 +1779,7 @@ if ('serviceWorker' in navigator) {
     <input type="hidden" id="progRelFriendId">
     <div class="form-grid single">
       <div class="form-group">
-        <label class="form-label">Which Friend are they related to? <span class="req">*</span></label>
+        <label class="form-label">Which of this member's Friends are they related to? <span class="req">*</span></label>
         <select class="form-select" id="progRelOther"></select>
       </div>
       <div class="form-group">
@@ -6365,10 +6365,10 @@ function progOpenRelModal(friendId) {
   document.getElementById("progRelFriendId").value = friendId;
   document.getElementById("progRelTitle").textContent = "Related to " + progLabel(f);
   const linked = new Set(progRelFor(friendId).map(l => l.otherId));
-  const pool = PROG_FRIENDS.filter(x => x.id !== friendId && x.status !== "Pending" && !linked.has(x.id) && (PROG_ME.canSeeAll || x.owner_username === currentUser.username))
+  const pool = PROG_FRIENDS.filter(x => x.id !== friendId && x.status !== "Pending" && !linked.has(x.id) && x.owner_username === f.owner_username)
     .sort((a, b) => progLabel(a).localeCompare(progLabel(b), undefined, { sensitivity: "base" }));
-  if (!pool.length) { showToast("There is no other Friend available to link.", "error"); return; }
-  document.getElementById("progRelOther").innerHTML = `<option value="">Choose a Friend…</option>` + pool.map(x => `<option value="${esc(x.id)}">${esc(progLabel(x))}${PROG_ME.canSeeAll && x.owner_username ? " — " + esc(progName(x.owner_username)) : ""}</option>`).join("");
+  if (!pool.length) { showToast("There is no other Friend on this list to link.", "error"); return; }
+  document.getElementById("progRelOther").innerHTML = `<option value="">Choose a Friend…</option>` + pool.map(x => `<option value="${esc(x.id)}">${esc(progLabel(x))}</option>`).join("");
   document.getElementById("progRelType").innerHTML = `<option value="">Choose…</option>` + PROG_REL_CHOICES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("") + `<option value="__other">Other…</option>`;
   document.getElementById("progRelCustom").value = ""; document.getElementById("progRelCustom").style.display = "none";
   document.getElementById("progRelRelLabel").innerHTML = `The Friend you pick is ${esc(progLabel(f))}'s… <span class="req">*</span>`;
