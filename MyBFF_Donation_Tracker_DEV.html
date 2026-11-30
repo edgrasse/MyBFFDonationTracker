@@ -424,6 +424,36 @@ if ('serviceWorker' in navigator) {
   </div>
 </div>
 
+<!-- CHANGE PASSWORD (forced at first sign-in, or chosen from My Info) -->
+<div class="modal-overlay" id="changePwModal">
+  <div class="modal" style="max-width:420px">
+    <button class="modal-close" id="cpClose" onclick="closeModal('changePwModal')">&#10005;</button>
+    <div class="modal-title" id="cpTitle">Change Password</div>
+    <div id="cpIntro" style="font-size:13px;color:var(--gray);margin:-12px 0 16px"></div>
+    <form id="cpForm" onsubmit="saveChangePw();return false;" autocomplete="off">
+      <div class="form-grid single">
+        <div class="form-group">
+          <label class="form-label" for="cpCurrent" id="cpCurrentLabel">Current password</label>
+          <input type="password" class="form-input" id="cpCurrent" autocomplete="current-password">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="cpNew">New password <span style="color:var(--gray);font-weight:400">(8+ characters)</span></label>
+          <input type="password" class="form-input" id="cpNew" autocomplete="new-password">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="cpNew2">Type the new password again</label>
+          <input type="password" class="form-input" id="cpNew2" autocomplete="new-password">
+        </div>
+      </div>
+      <div id="cpError" style="color:var(--red);font-size:13px;min-height:18px;margin-top:8px"></div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-outline" id="cpCancel" onclick="closeModal('changePwModal')">Cancel</button>
+        <button type="submit" class="btn btn-gold" id="cpSave">Save New Password</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- APP SHELL -->
 <div id="appShell">
   <header>
@@ -1683,6 +1713,10 @@ if ('serviceWorker' in navigator) {
           <option value="admin">Admin (full access)</option>
         </select>
       </div>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:4px;cursor:pointer">
+        <input type="checkbox" id="uMustChange" checked style="margin-top:3px">
+        <span><strong>Require a new password at first sign-in</strong><br><span style="color:var(--gray)">Recommended when you give someone a temporary password.</span></span>
+      </label>
     </div>
     <div class="form-actions">
       <button class="btn btn-outline" onclick="closeModal('userModal')">Cancel</button>
@@ -1814,6 +1848,10 @@ if ('serviceWorker' in navigator) {
           <option value="admin">Admin (full access)</option>
         </select>
       </div>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:4px;cursor:pointer">
+        <input type="checkbox" id="editUserMustChange" style="margin-top:3px">
+        <span><strong>Require a new password at next sign-in</strong><br><span style="color:var(--gray)">Tick this after giving someone a temporary password. It clears itself once they choose their own.</span></span>
+      </label>
     </div>
     <div class="form-actions">
       <button class="btn btn-outline" onclick="closeModal('editUserModal')">Cancel</button>
@@ -1933,7 +1971,8 @@ if ('serviceWorker' in navigator) {
         <label class="form-label" for="miPhone">Phone</label>
         <input type="tel" class="form-input" id="miPhone" placeholder="(847) 555-1234">
       </div>
-      <div style="font-size:12px;color:var(--gray)">To change your name, username, or password, contact an Admin.</div>
+      <div><button type="button" class="btn btn-outline btn-sm" onclick="closeModal('myInfoModal');openChangePw(false)">🔑 Change my password</button></div>
+      <div style="font-size:12px;color:var(--gray)">To change your name or username, contact an Admin.</div>
     </div>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px">
       <button class="btn btn-outline" onclick="closeModal('myInfoModal')">Cancel</button>
@@ -2793,7 +2832,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.25-DEV · Nov 30 2026";
+const BUILD_VERSION = "v6.26-DEV · Nov 30 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -2814,13 +2853,14 @@ function forceLogin(msg) {
   currentUser = null;
   PROG_ME = null; PROG_FRIENDS = []; PROG_DATES = []; PROG_OFFERS = []; PROG_MEMBERS = []; PROG_TYPES = []; PROG_STATE = null;
   const progTab = document.getElementById("navProgramsTab"); if (progTab) progTab.style.display = "none";
+  const cpm = document.getElementById("changePwModal"); if (cpm) { cpm.classList.remove("open"); cpm.dataset.locked = ""; }
   document.getElementById("appShell").style.display = "none";
   document.getElementById("loginScreen").style.display = "flex";
   document.getElementById("loginError").textContent = msg || "";
 }
 
 function userFromServer(u) {
-  return { username: u.username, role: u.role, displayName: u.displayName || u.username, email: u.email || "", phone: u.phone || "" };
+  return { username: u.username, role: u.role, displayName: u.displayName || u.username, email: u.email || "", phone: u.phone || "", mustChange: !!u.mustChange };
 }
 
 async function workerCall(payload) {
@@ -2839,6 +2879,11 @@ async function workerCall(payload) {
     }
     const err = new Error(msg);
     err.status = r.status;
+    // Temporary password still in use (e.g. a second tab): show the change screen
+    if (r.status === 403 && /MUST_CHANGE/.test(raw) && currentUser && payload.method !== "CHANGE_PASSWORD") {
+      currentUser.mustChange = true;
+      openChangePw(true);
+    }
     throw err;
   }
   return r.json();
@@ -3027,6 +3072,7 @@ window.onload = async function() {
       const res = await workerCall({ method: "SESSION" });
       currentUser = userFromServer(res.user);
       sessionStorage.setItem("bff_user", JSON.stringify(currentUser));
+      if (currentUser.mustChange) { document.getElementById("loginScreen").style.display = "none"; openChangePw(true); return; }
       launchApp().catch(e2 => logFail("Starting the app", e2, true));
     } catch (e) {
       console.error("session restore:", e);
@@ -3051,6 +3097,11 @@ async function doLogin() {
     currentUser = userFromServer(res.user);
     sessionStorage.setItem("bff_user", JSON.stringify(currentUser));
     document.getElementById("loginError").textContent = "";
+    if (currentUser.mustChange) {
+      document.getElementById("loginScreen").style.display = "none";
+      openChangePw(true, p);
+      return;
+    }
     launchApp().catch(e2 => logFail("Starting the app", e2, true));
   } catch(e) {
     console.error(e);
@@ -3066,6 +3117,62 @@ function handleLoginSubmit(e) {
   e.preventDefault();
   doLogin();
   return false;
+}
+
+// ═══════════════════════════════════════════════════════════
+// CHANGE PASSWORD — forced at first sign-in (temporary password) or chosen from My Info
+// ═══════════════════════════════════════════════════════════
+let _cpForced = false;
+function openChangePw(forced, currentPw) {
+  _cpForced = !!forced;
+  const m = document.getElementById("changePwModal");
+  m.dataset.locked = forced ? "1" : "";
+  document.getElementById("cpClose").style.display = forced ? "none" : "";
+  document.getElementById("cpCancel").style.display = forced ? "none" : "";
+  document.getElementById("cpTitle").textContent = forced ? "Choose Your Own Password" : "Change Password";
+  document.getElementById("cpIntro").textContent = forced
+    ? "You signed in with a temporary password. Please choose a new one to continue."
+    : "";
+  document.getElementById("cpCurrentLabel").textContent = forced ? "Temporary password (the one you just used)" : "Current password";
+  document.getElementById("cpCurrent").value = currentPw || "";
+  document.getElementById("cpNew").value = "";
+  document.getElementById("cpNew2").value = "";
+  document.getElementById("cpError").textContent = "";
+  document.getElementById("cpSave").disabled = false;
+  openModal("changePwModal");
+  setTimeout(() => { const f = document.getElementById(currentPw ? "cpNew" : "cpCurrent"); if (f) f.focus(); }, 50);
+}
+
+async function saveChangePw() {
+  const err = document.getElementById("cpError");
+  const cur = document.getElementById("cpCurrent").value;
+  const nw = document.getElementById("cpNew").value;
+  const nw2 = document.getElementById("cpNew2").value;
+  err.textContent = "";
+  if (!cur) { err.textContent = "Enter your current password."; return; }
+  if (nw.length < 8) { err.textContent = "New password must be at least 8 characters."; return; }
+  if (nw !== nw2) { err.textContent = "The two new passwords don't match."; return; }
+  if (nw === cur) { err.textContent = "Choose a password different from the current one."; return; }
+  const btn = document.getElementById("cpSave");
+  btn.disabled = true;
+  try {
+    const res = await workerCall({ method: "CHANGE_PASSWORD", current_password: cur, new_password: nw });
+    currentUser = { ...currentUser, ...userFromServer(res.user), mustChange: false };
+    sessionStorage.setItem("bff_user", JSON.stringify(currentUser));
+    document.getElementById("cpCurrent").value = ""; document.getElementById("cpNew").value = ""; document.getElementById("cpNew2").value = "";
+    const m = document.getElementById("changePwModal"); m.dataset.locked = "";
+    closeModal("changePwModal");
+    if (_cpForced) {
+      _cpForced = false;
+      showToast("Password changed. Welcome!", "success");
+      launchApp().catch(e2 => logFail("Starting the app", e2, true));
+    } else {
+      showToast("✅ Password changed.", "success");
+    }
+  } catch (e) {
+    err.textContent = e.message || "Could not change the password.";
+    btn.disabled = false;
+  }
 }
 
 function doLogout() {
@@ -3306,7 +3413,8 @@ async function loadUsers() {
       return {
         username: r.username, role: r.role || "member",
         displayName, firstName: first, lastName: last,
-        email: r.email || "", phone: r.phone || ""
+        email: r.email || "", phone: r.phone || "",
+        mustChange: !!r.must_change_password
       };
     });
     populateWhoDropdown();
@@ -5595,7 +5703,7 @@ function renderAdminUsers() {
         <tr>
           <td style="padding:10px 12px;border-bottom:1px solid var(--border);font-weight:600">${esc(u.displayName)}</td>
           <td style="padding:10px 12px;border-bottom:1px solid var(--border);color:var(--gray)">${esc(u.lastName||"—")}</td>
-          <td style="padding:10px 12px;border-bottom:1px solid var(--border);color:var(--gray)">@${esc(u.username)}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid var(--border);color:var(--gray)">@${esc(u.username)}${u.mustChange ? ' <span title="Must choose a new password at next sign-in" style="font-size:11px;background:#fff4d6;color:#8a6100;border-radius:8px;padding:1px 7px;margin-left:4px">temp password</span>' : ""}</td>
           <td style="padding:10px 12px;border-bottom:1px solid var(--border)">${roleBadge(u.role)}</td>
           <td style="padding:10px 12px;border-bottom:1px solid var(--border)">
             <button class="btn btn-outline btn-sm" data-un="${esc(u.username)}" onclick="openEditUserModal(this.dataset.un)">Edit</button>
@@ -5614,6 +5722,7 @@ function openEditUserModal(username) {
   document.getElementById("editUserDisplay").value = u.firstName || u.displayName || "";
   document.getElementById("editUserLastName").value = u.lastName || "";
   document.getElementById("editUserPassword").value = "";
+  document.getElementById("editUserMustChange").checked = !!u.mustChange;
   const role = (u.role || "member").toLowerCase();
   document.getElementById("editUserRole").value = role === "standard" ? "member" : role;
   document.getElementById("editUserTitle").textContent = "Edit User: " + (u.displayName || username);
@@ -5634,10 +5743,12 @@ async function saveEditUser() {
     const fields = { first_name: firstName, last_name: lastName, role: newRole };
     if (newUsername !== oldUsername) fields.new_username = newUsername;
     if (newPassword) fields.new_password = newPassword;
+    const mc = document.getElementById("editUserMustChange").checked;
+    fields.must_change = mc;
     const res = await workerCall({ method: "USER_UPDATE", username: oldUsername, fields });
     if (res.token) setSession(res.token);   // you edited your own account — keep your session
     const idx = APP_USERS.findIndex(x => x.username === oldUsername);
-    if (idx >= 0) APP_USERS[idx] = { ...APP_USERS[idx], username: newUsername, displayName, role: newRole, lastName };
+    if (idx >= 0) APP_USERS[idx] = { ...APP_USERS[idx], username: newUsername, displayName, role: newRole, lastName, mustChange: mc };
     if (currentUser?.username === oldUsername) {
       currentUser = { ...currentUser, username: newUsername, displayName, role: newRole };
       sessionStorage.setItem("bff_user", JSON.stringify(currentUser));
@@ -5812,6 +5923,7 @@ async function renderAdminPickups() {
 function openUserModal() {
   ["uFirstName","uLastName","uUsername","uPassword"].forEach(id => { document.getElementById(id).value = ""; });
   document.getElementById("uRole").value = "member";
+  document.getElementById("uMustChange").checked = true;
   openModal("userModal");
 }
 function openPickupModal() {
@@ -5855,8 +5967,9 @@ async function saveUser() {
   if (pw.length < 8) { showToast("Password must be at least 8 characters.", "error"); return; }
   const displayName = lastName ? `${firstName} ${lastName}` : firstName;
   try {
-    await workerCall({ method: "USER_ADD", username: un, password: pw, role, first_name: firstName, last_name: lastName });
-    APP_USERS.push({ username: un, role, displayName, firstName, lastName });
+    const mustChange = document.getElementById("uMustChange").checked;
+    await workerCall({ method: "USER_ADD", username: un, password: pw, role, first_name: firstName, last_name: lastName, must_change: mustChange });
+    APP_USERS.push({ username: un, role, displayName, firstName, lastName, mustChange });
     document.getElementById("uPassword").value = "";
     closeModal("userModal");
     showToast("User added!", "success");
@@ -6483,7 +6596,7 @@ async function confirmMerge(from, to, count) {
 // ═══════════════════════════════════════════════════════════
 function openModal(id) { document.getElementById(id).classList.add("open"); }
 function closeModal(id) { document.getElementById(id).classList.remove("open"); }
-document.addEventListener("keydown", e => { if (e.key === "Escape") document.querySelectorAll(".modal-overlay.open").forEach(m => m.classList.remove("open")); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") document.querySelectorAll(".modal-overlay.open").forEach(m => { if (m.dataset.locked !== "1") m.classList.remove("open"); }); });
 
 // ═══════════════════════════════════════════════════════════
 // TOAST
@@ -11446,6 +11559,10 @@ const HELP_DATA = [
       {
         q: "How do I change a user's password or role?",
         a: `Click the <strong>Admin</strong> tab, find the user in the Users table, and click <strong>Edit</strong>. Enter a new password (at least 8 characters — leave blank to keep the current one) and change the role if needed. Click Save Changes. This is also how to unlock someone who has been locked out after too many wrong passwords.`
+      },
+      {
+        q: "How do I change my own password?",
+        a: `Click <strong>My Info</strong> at the top, then <strong>Change my password</strong>. Enter your current password and your new one twice. If an Admin gave you a temporary password, the Hub asks you to choose your own the first time you sign in, and you can't use the Hub until you do.`
       },
       {
         q: "How do I remove a user?",
