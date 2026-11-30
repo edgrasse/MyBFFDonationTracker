@@ -2793,7 +2793,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.24-DEV · Nov 30 2026";
+const BUILD_VERSION = "v6.25-DEV · Nov 30 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -6167,8 +6167,8 @@ function renderProgCommittee() {
         ${m.can_assign && !m.is_chair ? `<span class="badge" style="background:#e0f2fe;color:#075985">Enters Friends</span>` : ""}
         ${!m.active ? `<span class="badge" style="background:#f3f4f6;color:#6b7280">Not in rotation</span>` : ""}
         ${m.username === pointer && m.active ? `<span class="badge" style="background:#dcfce7;color:#166534">Next in line</span>` : ""}
-        ${m.notify_email ? `<span style="font-size:12px;color:var(--gray)"> &middot; ${esc(m.notify_email)}</span>` : ""}</div>
-      ${PROG_ME.isAdmin ? `<div style="display:flex;gap:6px"><button class="btn btn-outline btn-sm" data-act="editmember" data-id="${esc(m.username)}" onclick="progClick(this)">Edit</button>
+        ${m.notify_email ? `<span style="font-size:12px;color:var(--gray)"> &middot; ${esc(m.notify_email)}</span>` : `<span class="badge" style="background:#fee2e2;color:#991b1b">No email</span>`}</div>
+      ${PROG_ME.isAdmin ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${m.notify_email ? `<button class="btn btn-outline btn-sm" data-act="testemail" data-id="${esc(m.username)}" onclick="progClick(this)">Send test email</button>` : ""}<button class="btn btn-outline btn-sm" data-act="editmember" data-id="${esc(m.username)}" onclick="progClick(this)">Edit</button>
         <button class="btn btn-outline btn-sm" style="color:#991b1b" data-act="rmmember" data-id="${esc(m.username)}" onclick="progClick(this)">Remove</button></div>` : ""}
     </div>`).join("") : `<div style="font-size:13px;color:var(--gray)">No members yet.${PROG_ME.isAdmin ? " Use + Add member." : ""}</div>`}
   </div>`;
@@ -6223,6 +6223,10 @@ async function progClick(el) {
     } else if (act === "randomize") {
       if (!confirm("Shuffle the rotation order? The next new Friend will go to whoever lands first.")) return;
       await progAction("order_randomize"); showToast("Rotation order shuffled.", "success"); await loadProgramsData(); renderPrograms();
+    } else if (act === "testemail") {
+      el.disabled = true;
+      try { const r = await progAction("email_test", { username: id }); showToast("Test email sent to " + r.to + ".", "success"); }
+      finally { el.disabled = false; }
     } else if (act === "addmember") progOpenMemberModal("");
     else if (act === "editmember") progOpenMemberModal(id);
     else if (act === "rmmember") {
@@ -11416,6 +11420,10 @@ const HELP_DATA = [
       {
         q: "How do reminders and Mark done work?",
         a: `The <strong>Due Soon</strong> box lists dates in the next 7 days and anything overdue. Click <strong>Mark done</strong> once you have made contact. Yearly dates such as birthdays come back next year automatically.`
+      },
+      {
+        q: "What emails will I get?",
+        a: `Each morning around 8 a.m. Central you get one email listing your Friends' dates that are 7 days away, 1 day away, today, or overdue. If a new Friend is offered to you, you are emailed right away and again every 4 hours until you accept or decline. No rotation emails are sent between 10 p.m. and 6 a.m. The chair is also emailed about any Friend who still has no owner.`
       },
       {
         q: "Can I type a Friend's full name?",
