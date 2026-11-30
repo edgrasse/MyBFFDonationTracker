@@ -379,6 +379,7 @@ a:hover { text-decoration: underline; }
 .role-editor      { background: #dbeafe; color: #1e40af; }
 .role-contributor { background: #d1fae5; color: #065f46; }
 .role-member      { background: #f3f4f6; color: #6b7280; }
+.role-programs    { background: #fef3c7; color: #92400e; }
 /* ── MARKETING ── */
 .mktg-panel { }
 .ct-draft         { background:#f3f4f6;color:#374151; }
@@ -441,7 +442,8 @@ if ('serviceWorker' in navigator) {
     <button class="nav-tab active" onclick="showPage('dashboard')">Dashboard</button>
     <button class="nav-tab" onclick="showPage('events')">Events</button>
     <button class="nav-tab" onclick="showPage('donations')">Donations <span id="donNavBadge" style="display:none;background:#dc2626;color:white;border-radius:9999px;font-size:10px;font-weight:700;padding:1px 6px;margin-left:2px"></span></button>
-    <button class="nav-tab" onclick="showPage('grants')">Grants <span id="grantNavBadge" style="display:none;background:#dc2626;color:white;border-radius:9999px;font-size:10px;font-weight:700;padding:1px 6px;margin-left:2px"></span></button>
+    <button class="nav-tab" onclick="showPage('programs')" id="navProgramsTab" style="display:none">Programs <span id="progNavBadge" style="display:none;background:#dc2626;color:white;border-radius:9999px;font-size:10px;font-weight:700;padding:1px 6px;margin-left:4px"></span></button>
+    <button class="nav-tab" id="navGrantsTab" onclick="showPage('grants')">Grants <span id="grantNavBadge" style="display:none;background:#dc2626;color:white;border-radius:9999px;font-size:10px;font-weight:700;padding:1px 6px;margin-left:2px"></span></button>
     <button class="nav-tab marketing-tab" onclick="showPage('marketing')" style="display:none">Marketing <span id="mktgBadge" style="display:none;background:#dc2626;color:white;border-radius:9999px;font-size:10px;font-weight:700;padding:1px 6px;margin-left:4px"></span></button>
     <button class="nav-tab admin-only" onclick="showPage('admin')" style="display:none">Admin</button>
     <button class="nav-tab" onclick="showPage('links')" id="navLinksTab">&#127758; MyBFF Sites</button>
@@ -1019,6 +1021,37 @@ if ('serviceWorker' in navigator) {
         <input class="filter-input" id="helpSearch" placeholder="&#128269; Search help topics..." oninput="filterHelp()" style="width:100%;max-width:300px">
       </div>
       <div id="helpContent"></div>
+    </div>
+
+    <!-- PROGRAMS COMMITTEE (visible only to committee members and Admins) -->
+    <div class="page" id="page-programs">
+      <div class="page-header">
+        <div class="section-title" style="margin:0">Programs Committee</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-outline btn-sm" onclick="progRefresh()" id="progRefreshBtn">&#8635; Refresh</button>
+          <button class="btn btn-gold btn-sm" id="progNewFriendBtn" style="display:none" onclick="progOpenFriendModal('')">+ New Friend</button>
+        </div>
+      </div>
+      <div id="progUnavailable" style="display:none" class="card"><div style="font-size:14px;color:var(--gray)">The Programs area is not set up yet. An Admin needs to run the Programs SQL in Supabase.</div></div>
+      <div id="progBody">
+        <div id="progOffersBox"></div>
+        <div class="card" style="margin-bottom:20px;border-top:4px solid #f59e0b">
+          <div style="font-weight:700;font-size:16px;margin-bottom:4px">&#9200; Due Soon</div>
+          <div style="font-size:12px;color:var(--gray);margin-bottom:12px">Dates in the next 7 days, plus anything overdue until you mark it done.</div>
+          <div id="progDueBox"></div>
+        </div>
+        <div id="progAssignBox"></div>
+        <div class="card" style="margin-bottom:20px">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+            <div style="font-weight:700;font-size:16px" id="progFriendsTitle">My Friends</div>
+            <select class="form-select" id="progFriendFilter" style="max-width:240px;display:none" onchange="progSetFilter(this.value)"></select>
+          </div>
+          <div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:8px 12px;margin-bottom:12px">&#128274; Privacy: Friends appear by first name and last initial only (for example, Mary S.). Never type a Friend's full name anywhere, including notes.</div>
+          <div id="progFriendsBox"></div>
+        </div>
+        <div id="progCommitteeBox"></div>
+        <div id="progTypesBox"></div>
+      </div>
     </div>
 
     <!-- ADMIN -->
@@ -1643,6 +1676,7 @@ if ('serviceWorker' in navigator) {
       <div class="form-group">
         <label class="form-label">Role</label>
         <select class="form-select" id="uRole">
+          <option value="programs">Programs committee (events and donations, view only)</option>
           <option value="member">Member (view only)</option>
           <option value="contributor">Contributor (add/edit + marketing view)</option>
           <option value="editor">Editor (full + marketing create)</option>
@@ -1653,6 +1687,96 @@ if ('serviceWorker' in navigator) {
     <div class="form-actions">
       <button class="btn btn-outline" onclick="closeModal('userModal')">Cancel</button>
       <button class="btn btn-gold" onclick="saveUser()">Add User</button>
+    </div>
+  </div>
+</div>
+
+<!-- PROGRAMS: FRIEND MODAL -->
+<div class="modal-overlay" id="progFriendModal">
+  <div class="modal" style="max-width:440px">
+    <button class="modal-close" onclick="closeModal('progFriendModal')">&#10005;</button>
+    <div class="modal-title" id="progFriendTitle">New Friend</div>
+    <input type="hidden" id="progFriendId">
+    <div class="form-grid single">
+      <div class="form-group">
+        <label class="form-label">First name <span class="req">*</span></label>
+        <input type="text" class="form-input" id="progFirstName" maxlength="30" autocomplete="off">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Last initial <span class="req">*</span></label>
+        <input type="text" class="form-input" id="progLastInitial" maxlength="1" autocomplete="off" style="max-width:70px;text-transform:uppercase">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Notes <span style="color:var(--gray);font-weight:400">(<span id="progNotesCount">0</span>/500)</span></label>
+        <textarea class="form-input" id="progNotes" maxlength="500" rows="4" oninput="document.getElementById('progNotesCount').textContent=this.value.length"></textarea>
+        <div style="font-size:11px;color:#92400e;margin-top:4px">&#128274; First name and last initial only. Do not put a Friend's full name here.</div>
+      </div>
+      <div class="form-group" id="progStatusRow" style="display:none">
+        <label class="form-label">Status</label>
+        <select class="form-select" id="progStatus"><option value="Active">Active</option><option value="Inactive">Inactive (no reminders)</option></select>
+      </div>
+      <div id="progNewFriendNote" style="font-size:12px;color:var(--gray)"></div>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-outline" onclick="closeModal('progFriendModal')">Cancel</button>
+      <button class="btn btn-gold" id="progFriendSaveBtn" onclick="progSaveFriend()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- PROGRAMS: DATE MODAL -->
+<div class="modal-overlay" id="progDateModal">
+  <div class="modal" style="max-width:420px">
+    <button class="modal-close" onclick="closeModal('progDateModal')">&#10005;</button>
+    <div class="modal-title" id="progDateTitle">Add Date</div>
+    <input type="hidden" id="progDateId">
+    <input type="hidden" id="progDateFriendId">
+    <div class="form-grid single">
+      <div class="form-group">
+        <label class="form-label">Date type <span class="req">*</span></label>
+        <select class="form-select" id="progDateType" onchange="progDateTypeChanged()"></select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Label <span style="color:var(--gray);font-weight:400">(optional)</span></label>
+        <input type="text" class="form-input" id="progDateLabel" maxlength="80" placeholder="e.g. Doctor visit">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Date <span class="req">*</span></label>
+        <input type="date" class="form-input" id="progDateValue">
+      </div>
+      <div class="form-group">
+        <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="progDateRecurs"> Repeats every year</label>
+      </div>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-outline" onclick="closeModal('progDateModal')">Cancel</button>
+      <button class="btn btn-gold" onclick="progSaveDate()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- PROGRAMS: COMMITTEE MEMBER MODAL (Admin) -->
+<div class="modal-overlay" id="progMemberModal">
+  <div class="modal" style="max-width:440px">
+    <button class="modal-close" onclick="closeModal('progMemberModal')">&#10005;</button>
+    <div class="modal-title" id="progMemberTitle">Add Committee Member</div>
+    <div class="form-grid single">
+      <div class="form-group">
+        <label class="form-label">Hub user <span class="req">*</span></label>
+        <select class="form-select" id="progMemberUser"></select>
+        <div style="font-size:11px;color:var(--gray);margin-top:4px">Not in the list? Add them first under Admin &rarr; Users. Non-board members get the &ldquo;Programs committee&rdquo; role.</div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Foundation email <span style="color:var(--gray);font-weight:400">(used for reminders)</span></label>
+        <input type="email" class="form-input" id="progMemberEmail" placeholder="firstinitiallastname@mybestfriends.foundation">
+      </div>
+      <div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="progMemberChair"> Chair (sees every Friend, assigns Friends)</label></div>
+      <div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="progMemberAssign"> Can enter new Friends</label></div>
+      <div class="form-group"><label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="progMemberActive" checked> In the rotation (uncheck while someone is away)</label></div>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-outline" onclick="closeModal('progMemberModal')">Cancel</button>
+      <button class="btn btn-gold" onclick="progSaveMember()">Save</button>
     </div>
   </div>
 </div>
@@ -1683,6 +1807,7 @@ if ('serviceWorker' in navigator) {
       <div class="form-group">
         <label class="form-label">Role</label>
         <select class="form-select" id="editUserRole">
+          <option value="programs">Programs committee (events and donations, view only)</option>
           <option value="member">Member (view only)</option>
           <option value="contributor">Contributor (add/edit + marketing view)</option>
           <option value="editor">Editor (full + marketing create)</option>
@@ -2668,7 +2793,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.23-DEV · Nov 29 2026";
+const BUILD_VERSION = "v6.24-DEV · Nov 30 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -2687,6 +2812,8 @@ function forceLogin(msg) {
   setSession(null);
   sessionStorage.removeItem("bff_user");
   currentUser = null;
+  PROG_ME = null; PROG_FRIENDS = []; PROG_DATES = []; PROG_OFFERS = []; PROG_MEMBERS = []; PROG_TYPES = []; PROG_STATE = null;
+  const progTab = document.getElementById("navProgramsTab"); if (progTab) progTab.style.display = "none";
   document.getElementById("appShell").style.display = "none";
   document.getElementById("loginScreen").style.display = "flex";
   document.getElementById("loginError").textContent = msg || "";
@@ -2972,12 +3099,18 @@ async function launchApp() {
     el.style.display = isEditor() ? "" : "none";
   });
 
+  // Programs-committee role: view-only, so the Grants tab is hidden (the Worker also returns nothing for it)
+  const grantsTab = document.getElementById("navGrantsTab");
+  if (grantsTab) grantsTab.style.display = role === "programs" ? "none" : "";
+
   await loadAll();
   updateMktgBadge();
   fillYearSelects();
+  await loadProgramsAccess();   // shows the Programs tab only to committee members and Admins
   const yearEl = document.getElementById("donYear");
   if (yearEl) yearEl.value = String(new Date().getFullYear());
   renderDashboard();
+  if (role === "programs" && PROG_ME && PROG_ME.allowed) showPage("programs");
 }
 
 async function loadAll() {
@@ -5803,8 +5936,434 @@ document.addEventListener("click", e => {
 // ═══════════════════════════════════════════════════════════
 // NAVIGATION
 // ═══════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════
+// PROGRAMS COMMITTEE
+//   Friends are first name + last initial only. The Worker decides who may
+//   read what; this code just shows what it is given.
+// ═══════════════════════════════════════════════════════════
+let PROG_ME = null, PROG_FRIENDS = [], PROG_DATES = [], PROG_OFFERS = [], PROG_MEMBERS = [], PROG_TYPES = [], PROG_STATE = null;
+let _progFilter = "mine";
+const PROG_MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+function progAction(action, payload) { return workerCall({ method: "PROG_ACTION", action, ...(payload || {}) }); }
+function progName(username) { const u = APP_USERS.find(x => x.username === username); return u ? u.displayName : (username || "—"); }
+function progLabel(f) { return `${f.first_name} ${f.last_initial}.`; }
+function progIsLeap(y) { return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0; }
+function progDayNum(s) { const p = String(s).split("-").map(Number); return Math.floor(Date.UTC(p[0], p[1] - 1, p[2]) / 86400000); }
+function progFmtDate(d) {
+  const p = String(d.date_value).split("-").map(Number);
+  return d.recurs ? `${PROG_MONTHS[p[1] - 1]} ${p[2]}` : `${PROG_MONTHS[p[1] - 1]} ${p[2]}, ${p[0]}`;
+}
+
+// Each year's occurrence of a date. One-time dates only have themselves.
+function progOccurrences(d, todayStr) {
+  if (!d.recurs) return [d.date_value];
+  const p = String(d.date_value).split("-").map(Number);
+  const ty = parseInt(String(todayStr).slice(0, 4), 10);
+  const out = [];
+  for (const y of [ty - 1, ty, ty + 1]) {
+    if (y < p[0]) continue;
+    const day = (p[1] === 2 && p[2] === 29 && !progIsLeap(y)) ? 28 : p[2];
+    out.push(`${y}-${String(p[1]).padStart(2, "0")}-${String(day).padStart(2, "0")}`);
+  }
+  return out;
+}
+// The occurrence that needs attention now: within `ahead` days, or overdue (yearly dates stop being
+// "overdue" after 30 days so an old birthday does not nag for a year). Null if done or not near.
+function progDueState(d, todayStr, ahead, overdueCap) {
+  ahead = ahead === undefined ? 7 : ahead; overdueCap = overdueCap === undefined ? 30 : overdueCap;
+  const t = progDayNum(todayStr);
+  let best = null;
+  for (const occ of progOccurrences(d, todayStr)) {
+    const diff = progDayNum(occ) - t;
+    if (diff > ahead) continue;
+    if (d.recurs && diff < -overdueCap) continue;
+    if (d.done_through && String(d.done_through) >= occ) continue;
+    if (!best || Math.abs(diff) < Math.abs(best.diff)) best = { occ, diff };
+  }
+  return best;
+}
+function progDueText(diff) {
+  if (diff < 0) return `${-diff} day${diff === -1 ? "" : "s"} overdue`;
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Tomorrow";
+  return `In ${diff} days`;
+}
+function progDueItems() {
+  const today = localDateStr(new Date());
+  const out = [];
+  PROG_DATES.forEach(d => {
+    const f = PROG_FRIENDS.find(x => x.id === d.friend_id);
+    if (!f || f.status !== "Active") return;
+    if (!PROG_ME?.canSeeAll && f.owner_username !== currentUser.username) return;
+    if (PROG_ME?.canSeeAll && _progFilter === "mine" && f.owner_username !== currentUser.username) return;
+    const st = progDueState(d, today);
+    if (st) out.push({ d, f, ...st });
+  });
+  return out.sort((a, b) => a.diff - b.diff);
+}
+function progMyPendingOffers() { return PROG_OFFERS.filter(o => o.status === "Pending" && o.offered_to === currentUser.username); }
+
+async function loadProgramsAccess() {
+  PROG_ME = null;
+  const tab = document.getElementById("navProgramsTab");
+  try {
+    PROG_ME = await progAction("me");
+  } catch (e) {
+    PROG_ME = null;   // not set up yet, or not allowed: the tab simply stays hidden
+  }
+  if (tab) tab.style.display = PROG_ME && PROG_ME.allowed ? "" : "none";
+  if (PROG_ME && PROG_ME.allowed) await loadProgramsData();
+}
+
+async function loadProgramsData() {
+  if (!PROG_ME || !PROG_ME.allowed) return;
+  const grab = async (t, f) => { try { return await sbGet(t, f); } catch (e) { logFail("loading " + t, e, false); return null; } };
+  const [fr, dt, of, mb, ty, st] = await Promise.all([
+    grab("MyBFFProgFriends", "order=first_name.asc"), grab("MyBFFProgDates", "order=date_value.asc"),
+    grab("MyBFFProgOffers", "order=offered_at.desc"), grab("MyBFFProgMembers", "order=rotation_order.asc"),
+    grab("MyBFFProgDateTypes", "order=sort_order.asc"), grab("MyBFFProgState", "")
+  ]);
+  if (fr) PROG_FRIENDS = fr; if (dt) PROG_DATES = dt; if (of) PROG_OFFERS = of;
+  if (mb) PROG_MEMBERS = mb; if (ty) PROG_TYPES = ty; if (st) PROG_STATE = st[0] || null;
+  updateProgBadge();
+  if (document.getElementById("page-programs")?.classList.contains("active")) renderPrograms();
+}
+
+function updateProgBadge() {
+  const el = document.getElementById("progNavBadge");
+  if (!el) return;
+  const n = progMyPendingOffers().length + progDueItems().length;
+  el.textContent = n; el.style.display = n ? "" : "none";
+}
+
+async function progRefresh() {
+  const btn = document.getElementById("progRefreshBtn");
+  if (btn) btn.disabled = true;
+  try { await loadProgramsData(); renderPrograms(); } finally { if (btn) btn.disabled = false; }
+}
+
+function progSetFilter(v) { _progFilter = v; renderPrograms(); }
+
+function renderPrograms() {
+  const body = document.getElementById("progBody"), un = document.getElementById("progUnavailable");
+  if (!body || !un) return;
+  if (!PROG_ME || !PROG_ME.allowed) { body.style.display = "none"; un.style.display = ""; return; }
+  un.style.display = "none"; body.style.display = "";
+  document.getElementById("progNewFriendBtn").style.display = PROG_ME.canAssign ? "" : "none";
+  renderProgOffers(); renderProgDue(); renderProgAssign(); renderProgFriends(); renderProgCommittee(); renderProgTypes();
+}
+
+function renderProgOffers() {
+  const box = document.getElementById("progOffersBox");
+  const mine = progMyPendingOffers();
+  if (!mine.length) { box.innerHTML = ""; return; }
+  box.innerHTML = `<div class="card" style="margin-bottom:20px;border-top:4px solid #dc2626;background:#fef2f2">
+    <div style="font-weight:700;font-size:16px;margin-bottom:4px">&#128276; New Friend waiting for you</div>
+    <div style="font-size:12px;color:var(--gray);margin-bottom:12px">Please answer soon. If you decline, the Friend goes to the next member.</div>
+    ${mine.map(o => `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0;border-top:1px solid #fecaca">
+      <div><strong>${esc(o.friend_label || "New Friend")}</strong> <span style="font-size:12px;color:var(--gray)">offered ${esc(String(o.offered_at || "").slice(0, 10))}</span></div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-green btn-sm" data-act="accept" data-id="${esc(o.id)}" onclick="progClick(this)">Accept</button>
+        <button class="btn btn-outline btn-sm" data-act="decline" data-id="${esc(o.id)}" onclick="progClick(this)">Decline</button>
+      </div></div>`).join("")}
+  </div>`;
+}
+
+function renderProgDue() {
+  const box = document.getElementById("progDueBox");
+  const items = progDueItems();
+  if (!items.length) { box.innerHTML = `<div style="font-size:13px;color:var(--gray)">Nothing due. &#127881;</div>`; return; }
+  const showOwner = PROG_ME.canSeeAll && _progFilter !== "mine";
+  box.innerHTML = items.map(it => `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--border)">
+    <div><strong>${esc(progLabel(it.f))}</strong> &middot; ${esc(it.d.type_name)}${it.d.label ? " (" + esc(it.d.label) + ")" : ""}
+      <span style="color:var(--gray);font-size:12px"> &middot; ${esc(progFmtDate({ date_value: it.occ, recurs: false }))}${showOwner ? " &middot; " + esc(progName(it.f.owner_username)) : ""}</span></div>
+    <div style="display:flex;align-items:center;gap:10px">
+      <span class="badge" style="${it.diff < 0 ? "background:#fee2e2;color:#991b1b" : it.diff === 0 ? "background:#fef3c7;color:#92400e" : "background:#e0f2fe;color:#075985"}">${esc(progDueText(it.diff))}</span>
+      <button class="btn btn-outline btn-sm" data-act="done" data-id="${esc(it.d.id)}" data-occ="${esc(it.occ)}" onclick="progClick(this)">Mark done</button>
+    </div></div>`).join("");
+}
+
+// Chair / Admin / people who can enter Friends: what is waiting for an answer
+function renderProgAssign() {
+  const box = document.getElementById("progAssignBox");
+  if (!PROG_ME.canAssign) { box.innerHTML = ""; return; }
+  const pend = PROG_OFFERS.filter(o => o.status === "Pending");
+  const stuck = PROG_ME.canSeeAll ? PROG_FRIENDS.filter(f => f.status === "Pending" && !pend.some(o => o.friend_id === f.id)) : [];
+  if (!pend.length && !stuck.length) { box.innerHTML = ""; return; }
+  const memberOptions = PROG_MEMBERS.filter(m => m.active).map(m => `<option value="${esc(m.username)}">${esc(progName(m.username))}</option>`).join("");
+  const assignCtl = (fid) => PROG_ME.canSeeAll ? `<select class="form-select" id="progAssignSel_${esc(fid)}" style="max-width:200px;display:inline-block"><option value="">Assign to…</option>${memberOptions}</select>
+      <button class="btn btn-gold btn-sm" data-act="assign" data-id="${esc(fid)}" onclick="progClick(this)">Assign</button>` : "";
+  box.innerHTML = `<div class="card" style="margin-bottom:20px;border-top:4px solid #7c3aed">
+    <div style="font-weight:700;font-size:16px;margin-bottom:4px">&#128203; Waiting for assignment</div>
+    <div style="font-size:12px;color:var(--gray);margin-bottom:12px">Nothing is skipped automatically. Chase these until each Friend has an owner.</div>
+    ${stuck.map(f => `<div style="padding:10px 0;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <div><strong>${esc(progLabel(f))}</strong> <span class="badge" style="background:#fee2e2;color:#991b1b">Everyone passed &mdash; assign directly</span></div><div>${assignCtl(f.id)}</div></div>`).join("")}
+    ${pend.map(o => `<div style="padding:10px 0;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <div><strong>${esc(o.friend_label || "Friend")}</strong> <span style="font-size:12px;color:var(--gray)">offered to ${esc(progName(o.offered_to))} on ${esc(String(o.offered_at || "").slice(0, 10))}</span></div><div>${assignCtl(o.friend_id)}</div></div>`).join("")}
+  </div>`;
+}
+
+function progVisibleFriends() {
+  const me = currentUser.username;
+  if (!PROG_ME.canSeeAll) return PROG_FRIENDS.filter(f => f.owner_username === me && f.status !== "Pending");
+  if (_progFilter === "mine") return PROG_FRIENDS.filter(f => f.owner_username === me);
+  if (_progFilter === "all") return PROG_FRIENDS.filter(f => f.status !== "Pending");
+  if (_progFilter === "unassigned") return PROG_FRIENDS.filter(f => !f.owner_username);
+  return PROG_FRIENDS.filter(f => f.owner_username === _progFilter);
+}
+
+function renderProgFriends() {
+  const box = document.getElementById("progFriendsBox"), sel = document.getElementById("progFriendFilter");
+  if (PROG_ME.canSeeAll) {
+    sel.style.display = "";
+    const opts = [["mine", "My Friends"], ["all", "All Friends"], ["unassigned", "Unassigned"], ...PROG_MEMBERS.map(m => [m.username, progName(m.username) + "'s Friends"])];
+    sel.innerHTML = opts.map(o => `<option value="${esc(o[0])}"${o[0] === _progFilter ? " selected" : ""}>${esc(o[1])}</option>`).join("");
+    document.getElementById("progFriendsTitle").textContent = (opts.find(o => o[0] === _progFilter) || opts[0])[1];
+  } else { sel.style.display = "none"; document.getElementById("progFriendsTitle").textContent = "My Friends"; }
+  const list = progVisibleFriends();
+  if (!list.length) { box.innerHTML = `<div style="font-size:13px;color:var(--gray);padding:12px 0">No Friends here yet.</div>`; return; }
+  const showOwner = PROG_ME.canSeeAll && _progFilter !== "mine";
+  box.innerHTML = list.map(f => {
+    const dates = PROG_DATES.filter(d => d.friend_id === f.id);
+    return `<div style="border-top:1px solid var(--border);padding:12px 0">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
+        <div><strong style="font-size:15px">${esc(progLabel(f))}</strong>
+          ${f.status === "Inactive" ? ` <span class="badge" style="background:#f3f4f6;color:#6b7280">Inactive</span>` : ""}
+          ${showOwner ? ` <span style="font-size:12px;color:var(--gray)">&middot; ${esc(progName(f.owner_username) || "Unassigned")}</span>` : ""}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-outline btn-sm" data-act="adddate" data-id="${esc(f.id)}" onclick="progClick(this)">+ Date</button>
+          <button class="btn btn-outline btn-sm" data-act="editfriend" data-id="${esc(f.id)}" onclick="progClick(this)">&#9998; Edit</button>
+          ${PROG_ME.canSeeAll ? `<button class="btn btn-outline btn-sm" style="color:#991b1b" data-act="delfriend" data-id="${esc(f.id)}" onclick="progClick(this)">Delete</button>` : ""}
+        </div>
+      </div>
+      ${f.notes ? `<div style="font-size:13px;color:#374151;margin:6px 0;white-space:pre-wrap">${esc(f.notes)}</div>` : ""}
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">
+        ${dates.length ? dates.map(d => `<span style="font-size:12px;background:#f9fafb;border:1px solid var(--border);border-radius:6px;padding:4px 8px">
+          ${esc(d.type_name)}${d.label ? " (" + esc(d.label) + ")" : ""}: <strong>${esc(progFmtDate(d))}</strong>
+          <a href="#" style="margin-left:6px" data-act="editdate" data-id="${esc(d.id)}" onclick="progClick(this);return false">edit</a>
+          <a href="#" style="margin-left:4px;color:#991b1b" data-act="deldate" data-id="${esc(d.id)}" onclick="progClick(this);return false">&#10005;</a></span>`).join("")
+          : `<span style="font-size:12px;color:var(--gray)">No dates yet.</span>`}
+      </div></div>`;
+  }).join("");
+}
+
+function renderProgCommittee() {
+  const box = document.getElementById("progCommitteeBox");
+  if (!PROG_ME.canSeeAll) { box.innerHTML = ""; return; }
+  const pointer = PROG_STATE && PROG_STATE.pointer_username;
+  box.innerHTML = `<div class="card" style="margin-bottom:20px">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+      <div style="font-weight:700;font-size:16px">&#128101; Committee &amp; Rotation</div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-outline btn-sm" data-act="randomize" onclick="progClick(this)">&#127922; Randomize order</button>
+        ${PROG_ME.isAdmin ? `<button class="btn btn-gold btn-sm" data-act="addmember" onclick="progClick(this)">+ Add member</button>` : ""}
+      </div>
+    </div>
+    <div style="font-size:12px;color:var(--gray);margin-bottom:10px">New Friends are offered in this order. A member who declines keeps their place for the next Friend.</div>
+    ${PROG_MEMBERS.length ? PROG_MEMBERS.map((m, i) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--border)">
+      <div>${i + 1}. <strong>${esc(progName(m.username))}</strong>
+        ${m.is_chair ? `<span class="badge" style="background:#ede9fe;color:#5b21b6">Chair</span>` : ""}
+        ${m.can_assign && !m.is_chair ? `<span class="badge" style="background:#e0f2fe;color:#075985">Enters Friends</span>` : ""}
+        ${!m.active ? `<span class="badge" style="background:#f3f4f6;color:#6b7280">Not in rotation</span>` : ""}
+        ${m.username === pointer && m.active ? `<span class="badge" style="background:#dcfce7;color:#166534">Next in line</span>` : ""}
+        ${m.notify_email ? `<span style="font-size:12px;color:var(--gray)"> &middot; ${esc(m.notify_email)}</span>` : ""}</div>
+      ${PROG_ME.isAdmin ? `<div style="display:flex;gap:6px"><button class="btn btn-outline btn-sm" data-act="editmember" data-id="${esc(m.username)}" onclick="progClick(this)">Edit</button>
+        <button class="btn btn-outline btn-sm" style="color:#991b1b" data-act="rmmember" data-id="${esc(m.username)}" onclick="progClick(this)">Remove</button></div>` : ""}
+    </div>`).join("") : `<div style="font-size:13px;color:var(--gray)">No members yet.${PROG_ME.isAdmin ? " Use + Add member." : ""}</div>`}
+  </div>`;
+}
+
+function renderProgTypes() {
+  const box = document.getElementById("progTypesBox");
+  if (!PROG_ME.canSeeAll) { box.innerHTML = ""; return; }
+  box.innerHTML = `<div class="card" style="margin-bottom:20px">
+    <div style="font-weight:700;font-size:16px;margin-bottom:4px">&#128197; Date types</div>
+    <div style="font-size:12px;color:var(--gray);margin-bottom:10px">The choices offered when adding a date to a Friend.</div>
+    ${PROG_TYPES.map(t => `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--border)">
+      <div>${esc(t.name)} <span style="font-size:12px;color:var(--gray)">${t.recurs ? "repeats yearly" : "one time"}${t.active ? "" : " &middot; hidden"}</span></div>
+      <button class="btn btn-outline btn-sm" data-act="toggletype" data-id="${esc(t.id)}" onclick="progClick(this)">${t.active ? "Hide" : "Show"}</button></div>`).join("")}
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px">
+      <input type="text" class="form-input" id="progNewTypeName" placeholder="New date type, e.g. Hospice date" maxlength="60" style="max-width:260px">
+      <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="progNewTypeRecurs" checked> Repeats yearly</label>
+      <button class="btn btn-gold btn-sm" data-act="addtype" onclick="progClick(this)">Add</button>
+    </div></div>`;
+}
+
+// One handler for every button on the page (names and ids come from data-* attributes, never from inline code)
+async function progClick(el) {
+  const act = el.dataset.act, id = el.dataset.id;
+  try {
+    if (act === "accept" || act === "decline") {
+      el.disabled = true;
+      const r = await progAction("offer_respond", { offer_id: id, accept: act === "accept" });
+      showToast(act === "accept" ? "Friend added to your list." : (r.needsAttention ? "Declined. Everyone has passed, so the chair has been flagged." : "Declined. It has gone to the next member."), "success");
+      await loadProgramsData(); renderPrograms();
+    } else if (act === "done") {
+      await sbUpdate("MyBFFProgDates", id, { done_through: el.dataset.occ }, "id");
+      const d = PROG_DATES.find(x => x.id === id); if (d) d.done_through = el.dataset.occ;
+      updateProgBadge(); renderProgDue();
+    } else if (act === "assign") {
+      const sel = document.getElementById("progAssignSel_" + id);
+      if (!sel || !sel.value) { showToast("Choose who to assign this Friend to.", "error"); return; }
+      await progAction("friend_assign", { friend_id: id, username: sel.value });
+      showToast("Assigned.", "success"); await loadProgramsData(); renderPrograms();
+    } else if (act === "adddate") progOpenDateModal(id, "");
+    else if (act === "editdate") { const d = PROG_DATES.find(x => x.id === id); if (d) progOpenDateModal(d.friend_id, id); }
+    else if (act === "deldate") {
+      if (!confirm("Delete this date?")) return;
+      await sbDelete("MyBFFProgDates", id, "id");
+      PROG_DATES = PROG_DATES.filter(x => x.id !== id); updateProgBadge(); renderPrograms();
+    } else if (act === "editfriend") progOpenFriendModal(id);
+    else if (act === "delfriend") {
+      const f = PROG_FRIENDS.find(x => x.id === id);
+      if (!f || !confirm(`Delete ${progLabel(f)} and all of their dates? This cannot be undone. (To stop reminders but keep the record, set them to Inactive instead.)`)) return;
+      await sbDelete("MyBFFProgFriends", id, "id");
+      PROG_FRIENDS = PROG_FRIENDS.filter(x => x.id !== id); PROG_DATES = PROG_DATES.filter(x => x.friend_id !== id); updateProgBadge(); renderPrograms();
+    } else if (act === "randomize") {
+      if (!confirm("Shuffle the rotation order? The next new Friend will go to whoever lands first.")) return;
+      await progAction("order_randomize"); showToast("Rotation order shuffled.", "success"); await loadProgramsData(); renderPrograms();
+    } else if (act === "addmember") progOpenMemberModal("");
+    else if (act === "editmember") progOpenMemberModal(id);
+    else if (act === "rmmember") {
+      if (!confirm(`Remove ${progName(id)} from the Programs committee?`)) return;
+      await progAction("member_remove", { username: id }); showToast("Removed.", "success"); await loadProgramsData(); renderPrograms();
+    } else if (act === "toggletype") {
+      const t = PROG_TYPES.find(x => x.id === id); if (!t) return;
+      await sbUpdate("MyBFFProgDateTypes", id, { active: !t.active }, "id"); await loadProgramsData(); renderPrograms();
+    } else if (act === "addtype") {
+      const name = document.getElementById("progNewTypeName").value.trim();
+      if (!name) { showToast("Type a name for the date type.", "error"); return; }
+      await sbInsert("MyBFFProgDateTypes", { name, recurs: document.getElementById("progNewTypeRecurs").checked, sort_order: PROG_TYPES.length + 1 });
+      await loadProgramsData(); renderPrograms();
+    }
+  } catch (e) {
+    logFail("Programs action", e, true);
+    try { await loadProgramsData(); renderPrograms(); } catch (_) { /* ignore */ }
+  }
+}
+
+// ── Friend modal ──
+function progOpenFriendModal(id) {
+  const f = id ? PROG_FRIENDS.find(x => x.id === id) : null;
+  document.getElementById("progFriendId").value = f ? f.id : "";
+  document.getElementById("progFriendTitle").textContent = f ? "Edit Friend" : "New Friend";
+  document.getElementById("progFirstName").value = f ? f.first_name : "";
+  document.getElementById("progLastInitial").value = f ? f.last_initial : "";
+  document.getElementById("progNotes").value = f ? (f.notes || "") : "";
+  document.getElementById("progNotesCount").textContent = f ? (f.notes || "").length : 0;
+  document.getElementById("progStatusRow").style.display = f && f.status !== "Pending" ? "" : "none";
+  if (f && f.status !== "Pending") document.getElementById("progStatus").value = f.status;
+  const note = document.getElementById("progNewFriendNote");
+  if (f) note.textContent = "";
+  else {
+    const order = PROG_MEMBERS.filter(m => m.active);
+    const ptr = PROG_STATE && PROG_STATE.pointer_username;
+    const next = order.find(m => m.username === ptr) || order[0];
+    note.textContent = next ? `This Friend will be offered to ${progName(next.username)} first.` : "There are no active committee members yet.";
+  }
+  openModal("progFriendModal");
+}
+function progValidateFriendFields() {
+  const first = document.getElementById("progFirstName").value.trim();
+  const initial = document.getElementById("progLastInitial").value.trim();
+  if (!/^[A-Za-z][A-Za-z '’.-]{0,29}$/.test(first)) return "Enter the first name only (letters). Never a full name.";
+  if (!/^[A-Za-z]$/.test(initial)) return "Enter the last INITIAL only (one letter).";
+  return "";
+}
+async function progSaveFriend() {
+  const err = progValidateFriendFields();
+  if (err) { showToast(err, "error"); return; }
+  const id = document.getElementById("progFriendId").value;
+  const body = {
+    first_name: document.getElementById("progFirstName").value.trim(),
+    last_initial: document.getElementById("progLastInitial").value.trim().toUpperCase(),
+    notes: document.getElementById("progNotes").value
+  };
+  const btn = document.getElementById("progFriendSaveBtn"); btn.disabled = true;
+  try {
+    if (id) {
+      const f = PROG_FRIENDS.find(x => x.id === id);
+      if (f && f.status !== "Pending") body.status = document.getElementById("progStatus").value;
+      await sbUpdate("MyBFFProgFriends", id, body, "id");
+    } else {
+      const r = await progAction("friend_create", body);
+      showToast(`${progLabel(r.friend)} was offered to ${progName(r.offer.offered_to)}.`, "success");
+    }
+    closeModal("progFriendModal");
+    await loadProgramsData(); renderPrograms();
+  } catch (e) { logFail("Saving Friend", e, true); }
+  finally { btn.disabled = false; }
+}
+
+// ── Date modal ──
+function progOpenDateModal(friendId, dateId) {
+  const d = dateId ? PROG_DATES.find(x => x.id === dateId) : null;
+  const types = PROG_TYPES.filter(t => t.active || (d && d.type_name === t.name));
+  document.getElementById("progDateId").value = d ? d.id : "";
+  document.getElementById("progDateFriendId").value = friendId;
+  document.getElementById("progDateTitle").textContent = d ? "Edit Date" : "Add Date";
+  document.getElementById("progDateType").innerHTML = types.map(t => `<option value="${esc(t.name)}" data-recurs="${t.recurs ? "1" : "0"}">${esc(t.name)}</option>`).join("");
+  if (d) document.getElementById("progDateType").value = d.type_name;
+  document.getElementById("progDateLabel").value = d ? (d.label || "") : "";
+  document.getElementById("progDateValue").value = d ? d.date_value : "";
+  if (d) document.getElementById("progDateRecurs").checked = !!d.recurs; else progDateTypeChanged();
+  openModal("progDateModal");
+}
+function progDateTypeChanged() {
+  const opt = document.getElementById("progDateType").selectedOptions[0];
+  document.getElementById("progDateRecurs").checked = opt ? opt.dataset.recurs === "1" : true;
+}
+async function progSaveDate() {
+  const id = document.getElementById("progDateId").value, fid = document.getElementById("progDateFriendId").value;
+  const row = {
+    type_name: document.getElementById("progDateType").value,
+    label: document.getElementById("progDateLabel").value.trim() || null,
+    date_value: document.getElementById("progDateValue").value,
+    recurs: document.getElementById("progDateRecurs").checked
+  };
+  if (!row.type_name) { showToast("Choose a date type.", "error"); return; }
+  if (!row.date_value) { showToast("Choose the date.", "error"); return; }
+  try {
+    if (id) await sbUpdate("MyBFFProgDates", id, row, "id");
+    else await sbInsert("MyBFFProgDates", { ...row, friend_id: fid });
+    closeModal("progDateModal");
+    await loadProgramsData(); renderPrograms();
+  } catch (e) { logFail("Saving date", e, true); }
+}
+
+// ── Committee member modal (Admin) ──
+function progOpenMemberModal(username) {
+  const m = username ? PROG_MEMBERS.find(x => x.username === username) : null;
+  const taken = new Set(PROG_MEMBERS.map(x => x.username));
+  const users = APP_USERS.filter(u => m ? u.username === username : !taken.has(u.username));
+  const sel = document.getElementById("progMemberUser");
+  sel.innerHTML = users.map(u => `<option value="${esc(u.username)}">${esc(u.displayName)} (${esc(u.role)})</option>`).join("");
+  sel.disabled = !!m;
+  document.getElementById("progMemberTitle").textContent = m ? "Edit Committee Member" : "Add Committee Member";
+  document.getElementById("progMemberEmail").value = m ? (m.notify_email || "") : "";
+  document.getElementById("progMemberChair").checked = m ? !!m.is_chair : false;
+  document.getElementById("progMemberAssign").checked = m ? !!m.can_assign : false;
+  document.getElementById("progMemberActive").checked = m ? !!m.active : true;
+  openModal("progMemberModal");
+}
+async function progSaveMember() {
+  const username = document.getElementById("progMemberUser").value;
+  if (!username) { showToast("Choose a Hub user.", "error"); return; }
+  try {
+    await progAction("member_save", {
+      username, notify_email: document.getElementById("progMemberEmail").value.trim(),
+      is_chair: document.getElementById("progMemberChair").checked,
+      can_assign: document.getElementById("progMemberAssign").checked,
+      active: document.getElementById("progMemberActive").checked
+    });
+    closeModal("progMemberModal"); showToast("Saved.", "success");
+    await loadProgramsData(); renderPrograms();
+  } catch (e) { logFail("Saving committee member", e, true); }
+}
+
 // ── Role helpers ──────────────────────────────────────────
-const ROLE_LEVEL = { member: 1, contributor: 2, editor: 3, admin: 4 };
+const ROLE_LEVEL = { programs: 0.5, member: 1, contributor: 2, editor: 3, admin: 4 };   // "programs" = view-only committee member (below Member)
 function roleLevel(r) { return ROLE_LEVEL[(r||"member").toLowerCase()] || 1; }
 function isAdmin()       { return roleLevel(currentUser?.role) >= 4; }
 function isEditor()      { return roleLevel(currentUser?.role) >= 3; }
@@ -5833,6 +6392,7 @@ function showPage(name) {
   });
   if (name === "donations") renderDonations();
   else if (name === "events") { CURRENT_EVENT_VIEW = null; document.getElementById("evListView").style.display = ""; document.getElementById("evDetailView").style.display = "none"; renderEventsPage(); }
+  else if (name === "programs") { renderPrograms(); loadProgramsData(); }
   else if (name === "reports") renderReport();
   else if (name === "admin") { renderAdminUsers(); renderAdminEvents(); renderAdminPickups(); renderTemplates(); renderEventTypes(); renderDonCats(); }
   else if (name === "links") { renderQuickLinks(); renderCustomLinks(); }
@@ -10834,6 +11394,32 @@ const HELP_DATA = [
       {
         q: "How do I print a report?",
         a: `On the Reports page, set your filters, then click <strong>Print Report</strong>. Your browser's print dialog will open. Choose "Save as PDF" to save it as a file instead of printing on paper.`
+      }
+    ]
+  },
+  {
+    category: "Programs Committee",
+    icon: "&#128150;",
+    items: [
+      {
+        q: "Who can see the Programs tab?",
+        a: `Only Programs committee members and Admins. Everyone else does not see the tab at all. Members see only their own Friends. The chair and Admins see all Friends.`
+      },
+      {
+        q: "How do I add a Friend or a date?",
+        a: `Chair, Admins and people marked <strong>Can enter new Friends</strong> use <strong>+ New Friend</strong>. Enter the first name and last initial only. The Friend is offered to the next committee member in the rotation. Once you own a Friend, use <strong>+ Date</strong> on their card to add a birthday, anniversary, date of diagnosis or any other date type.`
+      },
+      {
+        q: "What happens when a new Friend is offered to me?",
+        a: `A red box appears at the top of the Programs tab. <strong>Accept</strong> adds the Friend to your list. <strong>Decline</strong> sends the Friend to the next member, and you keep your place in line for the next new Friend. If everyone declines, the chair is flagged to assign the Friend directly.`
+      },
+      {
+        q: "How do reminders and Mark done work?",
+        a: `The <strong>Due Soon</strong> box lists dates in the next 7 days and anything overdue. Click <strong>Mark done</strong> once you have made contact. Yearly dates such as birthdays come back next year automatically.`
+      },
+      {
+        q: "Can I type a Friend's full name?",
+        a: `No. Use first name and last initial only, everywhere including notes. Notes are limited to 500 characters.`
       }
     ]
   },
