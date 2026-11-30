@@ -1072,7 +1072,7 @@ if ('serviceWorker' in navigator) {
         <div id="progPushBox"></div>
         <div class="card" style="margin-bottom:20px;border-top:4px solid #f59e0b">
           <div style="font-weight:700;font-size:16px;margin-bottom:4px">&#9200; Due Soon</div>
-          <div style="font-size:12px;color:var(--gray);margin-bottom:12px">Dates in the next 7 days, plus anything overdue until you mark it done.</div>
+          <div style="font-size:12px;color:var(--gray);margin-bottom:12px">Dates inside their reminder window (standard is 7 days), plus anything overdue until you mark it done.</div>
           <div id="progDueBox"></div>
         </div>
         <div id="progAssignBox"></div>
@@ -1785,6 +1785,23 @@ if ('serviceWorker' in navigator) {
       </div>
       <div class="form-group">
         <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="progDateRecurs"> Repeats every year</label>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Remind me <span style="color:var(--gray);font-weight:400">(for this date only)</span></label>
+        <div style="display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px">
+          <label><input type="checkbox" class="progRem" value="60"> 60 days before</label>
+          <label><input type="checkbox" class="progRem" value="30"> 30 days before</label>
+          <label><input type="checkbox" class="progRem" value="14"> 14 days before</label>
+          <label><input type="checkbox" class="progRem" value="7"> 7 days before</label>
+          <label><input type="checkbox" class="progRem" value="3"> 3 days before</label>
+          <label><input type="checkbox" class="progRem" value="1"> 1 day before</label>
+          <label><input type="checkbox" class="progRem" value="0"> On the day</label>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px">
+          <span>Other:</span><input type="text" class="form-input" id="progRemCustom" style="max-width:150px" placeholder="e.g. 45, 10">
+          <span style="color:var(--gray)">days before</span>
+        </div>
+        <div style="font-size:12px;color:var(--gray);margin-top:6px">Reminders come by phone and email around 8 a.m. If it is still not marked done, you are reminded daily after the date (up to 30 days for yearly dates). Standard is 7 days, 1 day, and the day itself.</div>
       </div>
     </div>
     <div class="form-actions">
@@ -2837,7 +2854,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.29-DEV · Nov 30 2026";
+const BUILD_VERSION = "v6.30-DEV · Nov 30 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -6090,7 +6107,7 @@ function progOccurrences(d, todayStr) {
 // The occurrence that needs attention now: within `ahead` days, or overdue (yearly dates stop being
 // "overdue" after 30 days so an old birthday does not nag for a year). Null if done or not near.
 function progDueState(d, todayStr, ahead, overdueCap) {
-  ahead = ahead === undefined ? 7 : ahead; overdueCap = overdueCap === undefined ? 30 : overdueCap;
+  ahead = ahead === undefined ? Math.max(...progRemindDays(d)) : ahead; overdueCap = overdueCap === undefined ? 30 : overdueCap;
   const t = progDayNum(todayStr);
   let best = null;
   for (const occ of progOccurrences(d, todayStr)) {
@@ -6269,7 +6286,7 @@ function renderProgFriends() {
       ${f.notes ? `<div style="font-size:13px;color:#374151;margin:6px 0;white-space:pre-wrap">${esc(f.notes)}</div>` : ""}
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">
         ${dates.length ? dates.map(d => `<span style="font-size:12px;${d.review_note ? "background:#fee2e2;border:1px solid #dc2626;color:#991b1b" : "background:#f9fafb;border:1px solid var(--border)"};border-radius:6px;padding:4px 8px"${d.review_note ? ` title="${esc(d.review_note)}"` : ""}>
-          ${d.review_note ? "&#9888; " : ""}${esc(d.type_name)}${d.label ? " (" + esc(d.label) + ")" : ""}: <strong>${esc(progFmtDate(d))}</strong>${d.review_note ? ` <em style="font-weight:700">&mdash; ${esc(d.review_note)}</em>` : ""}
+          ${d.review_note ? "&#9888; " : ""}${esc(d.type_name)}${d.label ? " (" + esc(d.label) + ")" : ""}: <strong>${esc(progFmtDate(d))}</strong>${d.review_note ? ` <em style="font-weight:700">&mdash; ${esc(d.review_note)}</em>` : ""}${!progIsDefaultRemind(d) ? ` <span style="color:#1d4ed8" title="Reminders for this date">&#128276; ${esc(progRemindText(d))}</span>` : ""}
           <a href="#" style="margin-left:6px" data-act="editdate" data-id="${esc(d.id)}" onclick="progClick(this);return false">edit</a>
           <a href="#" style="margin-left:4px;color:#991b1b" data-act="deldate" data-id="${esc(d.id)}" onclick="progClick(this);return false">&#10005;</a></span>`).join("")
           : `<span style="font-size:12px;color:var(--gray)">No dates yet.</span>`}
@@ -6516,6 +6533,7 @@ function progOpenDateModal(friendId, dateId) {
   document.getElementById("progDateLabel").value = d ? (d.label || "") : "";
   document.getElementById("progDateValue").value = d ? d.date_value : "";
   if (d) document.getElementById("progDateRecurs").checked = !!d.recurs; else progDateTypeChanged();
+  progSetRemindUI(d ? progRemindDays(d) : PROG_DEFAULT_REMIND);
   openModal("progDateModal");
 }
 function progDateTypeChanged() {
@@ -6523,6 +6541,36 @@ function progDateTypeChanged() {
   document.getElementById("progDateRecurs").checked = opt ? opt.dataset.recurs === "1" : true;
   const t = opt ? opt.value : "", lab = document.getElementById("progDateLabel");
   lab.placeholder = t === "Death of relation" ? "Whose death? e.g. mother, sister, spouse (required)" : t === "Other date" ? "What is this date? (required)" : "e.g. Doctor visit";
+}
+const PROG_DEFAULT_REMIND = [7, 1, 0];
+const PROG_REMIND_PRESETS = [60, 30, 14, 7, 3, 1, 0];
+function progRemindDays(d) {
+  const a = d && Array.isArray(d.remind_days) ? d.remind_days.map(Number).filter(n => Number.isInteger(n) && n >= 0 && n <= 365) : [];
+  return a.length ? [...new Set(a)].sort((x, y) => y - x) : PROG_DEFAULT_REMIND;
+}
+function progIsDefaultRemind(d) { return progRemindDays(d).join() === PROG_DEFAULT_REMIND.join(); }
+function progRemindText(d) {
+  const a = progRemindDays(d), nz = a.filter(n => n > 0);
+  return (nz.length ? nz.join(", ") + (nz.length === 1 && nz[0] === 1 ? " day before" : " days before") : "") + (a.includes(0) ? (nz.length ? " + " : "") + "on the day" : "");
+}
+function progSetRemindUI(days) {
+  document.querySelectorAll(".progRem").forEach(c => { c.checked = days.includes(Number(c.value)); });
+  document.getElementById("progRemCustom").value = days.filter(n => !PROG_REMIND_PRESETS.includes(n)).join(", ");
+}
+function progReadRemindUI() {
+  const out = [...document.querySelectorAll(".progRem")].filter(c => c.checked).map(c => Number(c.value));
+  const raw = document.getElementById("progRemCustom").value.trim();
+  if (raw) {
+    for (const part of raw.split(/[,\s]+/).filter(Boolean)) {
+      const n = Number(part);
+      if (!Number.isInteger(n) || n < 0 || n > 365) return { error: `"${part}" is not a number of days between 0 and 365.` };
+      out.push(n);
+    }
+  }
+  const uniq = [...new Set(out)].sort((a, b) => b - a);
+  if (!uniq.length) return { error: "Pick at least one reminder time (for example, On the day)." };
+  if (uniq.length > 8) return { error: "Please pick at most 8 reminder times for one date." };
+  return { days: uniq };
 }
 async function progSaveDate() {
   const id = document.getElementById("progDateId").value, fid = document.getElementById("progDateFriendId").value;
@@ -6534,6 +6582,12 @@ async function progSaveDate() {
   };
   if (!row.type_name) { showToast("Choose a date type.", "error"); return; }
   if (!row.date_value) { showToast("Choose the date.", "error"); return; }
+  const rem = progReadRemindUI();
+  if (rem.error) { showToast(rem.error, "error"); return; }
+  const existing = id ? PROG_DATES.find(x => x.id === id) : null;
+  const isDefault = rem.days.join() === PROG_DEFAULT_REMIND.join();
+  if (!isDefault) row.remind_days = rem.days;
+  else if (existing && Array.isArray(existing.remind_days) && existing.remind_days.length) row.remind_days = null;   // back to standard
   if (row.type_name === "Death of relation" && !row.label) { showToast("Say whose death it was (mother, sister, spouse...) in the note box.", "error"); return; }
   if (row.type_name === "Other date" && !row.label) { showToast("Add a short note saying what this date is.", "error"); return; }
   try {
