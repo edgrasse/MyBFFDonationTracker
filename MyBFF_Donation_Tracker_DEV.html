@@ -396,6 +396,10 @@ a:hover { text-decoration: underline; }
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MyBFF Hub">
 <script>
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
@@ -1065,6 +1069,7 @@ if ('serviceWorker' in navigator) {
       <div id="progUnavailable" style="display:none" class="card"><div style="font-size:14px;color:var(--gray)">The Programs area is not set up yet. An Admin needs to run the Programs SQL in Supabase.</div></div>
       <div id="progBody">
         <div id="progOffersBox"></div>
+        <div id="progPushBox"></div>
         <div class="card" style="margin-bottom:20px;border-top:4px solid #f59e0b">
           <div style="font-weight:700;font-size:16px;margin-bottom:4px">&#9200; Due Soon</div>
           <div style="font-size:12px;color:var(--gray);margin-bottom:12px">Dates in the next 7 days, plus anything overdue until you mark it done.</div>
@@ -2832,7 +2837,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.26-DEV · Nov 30 2026";
+const BUILD_VERSION = "v6.27-DEV · Nov 30 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -6165,6 +6170,7 @@ function renderPrograms() {
   un.style.display = "none"; body.style.display = "";
   document.getElementById("progNewFriendBtn").style.display = PROG_ME.canAssign ? "" : "none";
   renderProgOffers(); renderProgDue(); renderProgAssign(); renderProgFriends(); renderProgCommittee(); renderProgTypes();
+  progPushRender();
 }
 
 function renderProgOffers() {
@@ -6304,6 +6310,69 @@ function renderProgTypes() {
 }
 
 // One handler for every button on the page (names and ids come from data-* attributes, never from inline code)
+// ── Phone notifications (web push) ──────────────────────────
+function progPushSupported() { return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window; }
+function progIsIOS() { return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); }
+function progIsStandalone() { return window.navigator.standalone === true || (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches); }
+function progB64ToBytes(b64u) {
+  const pad = "=".repeat((4 - b64u.length % 4) % 4);
+  const raw = atob((b64u + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+async function progPushCall(action, extra) { return workerCall({ method: "PUSH_ACTION", action, ...(extra || {}) }); }
+
+async function progPushRender() {
+  const box = document.getElementById("progPushBox");
+  if (!box) return;
+  const card = inner => `<div class="card" style="margin-bottom:20px;border-top:4px solid #2563eb"><div style="font-weight:700;font-size:16px;margin-bottom:4px">&#128241; Phone notifications</div>${inner}</div>`;
+  if (!progPushSupported()) {
+    box.innerHTML = progIsIOS() && !progIsStandalone()
+      ? card(`<div style="font-size:13px;color:var(--gray)">To get notifications on your iPhone or iPad (iOS 16.4 or newer): tap the <strong>Share</strong> button in Safari, choose <strong>Add to Home Screen</strong>, then open the Hub from the new icon on your Home Screen and come back to this page. You'll see the button to turn notifications on.</div>`)
+      : card(`<div style="font-size:13px;color:var(--gray)">This browser can't receive notifications. Your reminders still arrive by email and in the Due Soon list. Chrome, Edge, Firefox and Safari on a recent phone all work.</div>`);
+    return;
+  }
+  if (Notification.permission === "denied") {
+    box.innerHTML = card(`<div style="font-size:13px;color:#b91c1c">Notifications are blocked for this site in your browser settings. Allow notifications for the Hub in the browser's site settings, then reload this page.</div>`);
+    return;
+  }
+  let sub = null;
+  try { const reg = await navigator.serviceWorker.ready; sub = await reg.pushManager.getSubscription(); } catch (e) { /* treated as off */ }
+  if (sub) {
+    box.innerHTML = card(`<div style="font-size:13px;color:var(--gray);margin-bottom:10px">&#9989; On for this device. You'll get new-Friend offers, reminders, and your morning dates here.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-outline btn-sm" data-act="pushtest" onclick="progClick(this)">Send me a test</button>
+        <button class="btn btn-outline btn-sm" data-act="pushoff" onclick="progClick(this)">Turn off on this device</button>
+      </div>`);
+  } else {
+    box.innerHTML = card(`<div style="font-size:13px;color:var(--gray);margin-bottom:10px">Get new-Friend offers, reminders, and your morning dates as a notification on this device. You can do this on each phone or computer you use.</div>
+      <button class="btn btn-gold btn-sm" data-act="pushon" onclick="progClick(this)">Turn on notifications</button>`);
+  }
+}
+
+async function progPushEnable() {
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") { showToast("Notifications were not allowed on this device.", "error"); await progPushRender(); return; }
+  const reg = await navigator.serviceWorker.ready;
+  const key = (await progPushCall("key")).publicKey;
+  let sub = await reg.pushManager.getSubscription();
+  if (sub) { try { await sub.unsubscribe(); } catch (e) { /* ignore */ } }
+  sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: progB64ToBytes(key) });
+  await progPushCall("subscribe", { subscription: sub.toJSON(), userAgent: navigator.userAgent });
+  showToast("Notifications are on for this device.", "success");
+  await progPushRender();
+}
+async function progPushDisable() {
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  if (sub) {
+    const endpoint = sub.endpoint;
+    try { await sub.unsubscribe(); } catch (e) { /* ignore */ }
+    try { await progPushCall("unsubscribe", { endpoint }); } catch (e) { /* the Worker also drops dead devices itself */ }
+  }
+  showToast("Notifications are off for this device.", "success");
+  await progPushRender();
+}
+
 async function progClick(el) {
   const act = el.dataset.act, id = el.dataset.id;
   try {
@@ -6336,6 +6405,16 @@ async function progClick(el) {
     } else if (act === "randomize") {
       if (!confirm("Shuffle the rotation order? The next new Friend will go to whoever lands first.")) return;
       await progAction("order_randomize"); showToast("Rotation order shuffled.", "success"); await loadProgramsData(); renderPrograms();
+    } else if (act === "pushon") {
+      el.disabled = true;
+      try { await progPushEnable(); } finally { el.disabled = false; }
+    } else if (act === "pushoff") {
+      el.disabled = true;
+      try { await progPushDisable(); } finally { el.disabled = false; }
+    } else if (act === "pushtest") {
+      el.disabled = true;
+      try { await progPushCall("test"); showToast("Test sent. It should appear in a few seconds.", "success"); }
+      finally { el.disabled = false; }
     } else if (act === "testemail") {
       el.disabled = true;
       try { const r = await progAction("email_test", { username: id }); showToast("Test email sent to " + r.to + ".", "success"); }
