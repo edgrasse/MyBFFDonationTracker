@@ -2837,7 +2837,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.27-DEV · Nov 30 2026";
+const BUILD_VERSION = "v6.29-DEV · Nov 30 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -6061,6 +6061,7 @@ document.addEventListener("click", e => {
 // ═══════════════════════════════════════════════════════════
 let PROG_ME = null, PROG_FRIENDS = [], PROG_DATES = [], PROG_OFFERS = [], PROG_MEMBERS = [], PROG_TYPES = [], PROG_STATE = null;
 let _progFilter = "mine";
+let _progNoDatesOnly = false;
 const PROG_MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
 function progAction(action, payload) { return workerCall({ method: "PROG_ACTION", action, ...(payload || {}) }); }
@@ -6195,7 +6196,7 @@ function renderProgDue() {
   if (!items.length) { box.innerHTML = `<div style="font-size:13px;color:var(--gray)">Nothing due. &#127881;</div>`; return; }
   const showOwner = PROG_ME.canSeeAll && _progFilter !== "mine";
   box.innerHTML = items.map(it => `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--border)">
-    <div><strong>${esc(progLabel(it.f))}</strong> &middot; ${esc(it.d.type_name)}${it.d.label ? " (" + esc(it.d.label) + ")" : ""}
+    <div><strong>${esc(progLabel(it.f))}</strong> &middot; ${esc(it.d.type_name)}${it.d.label ? " (" + esc(it.d.label) + ")" : ""}${it.d.review_note ? ` <span class="badge" style="background:#fee2e2;color:#b91c1c;font-weight:700">&#9888; ${esc(it.d.review_note)}</span>` : ""}
       <span style="color:var(--gray);font-size:12px"> &middot; ${esc(progFmtDate({ date_value: it.occ, recurs: false }))}${showOwner ? " &middot; " + esc(progName(it.f.owner_username)) : ""}</span></div>
     <div style="display:flex;align-items:center;gap:10px">
       <span class="badge" style="${it.diff < 0 ? "background:#fee2e2;color:#991b1b" : it.diff === 0 ? "background:#fef3c7;color:#92400e" : "background:#e0f2fe;color:#075985"}">${esc(progDueText(it.diff))}</span>
@@ -6240,15 +6241,24 @@ function renderProgFriends() {
     sel.innerHTML = opts.map(o => `<option value="${esc(o[0])}"${o[0] === _progFilter ? " selected" : ""}>${esc(o[1])}</option>`).join("");
     document.getElementById("progFriendsTitle").textContent = (opts.find(o => o[0] === _progFilter) || opts[0])[1];
   } else { sel.style.display = "none"; document.getElementById("progFriendsTitle").textContent = "My Friends"; }
-  const list = progVisibleFriends();
+  let list = progVisibleFriends();
   if (!list.length) { box.innerHTML = `<div style="font-size:13px;color:var(--gray);padding:12px 0">No Friends here yet.</div>`; return; }
+  const noDates = f => !PROG_DATES.some(d => d.friend_id === f.id);
+  const needDates = list.filter(noDates).length;
+  if (_progNoDatesOnly && !needDates) _progNoDatesOnly = false;
+  const bar = needDates ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:8px 12px;margin-bottom:8px;font-size:13px;color:#92400e">
+      <span>&#128197; <strong>${needDates}</strong> of these Friend${needDates === 1 ? " has" : "s have"} no dates yet. Aplos had none for many of them, so please add their birthday and other important dates.</span>
+      <button class="btn btn-outline btn-sm" data-act="togglenodates" onclick="progClick(this)">${_progNoDatesOnly ? "Show everyone" : "Show only these"}</button></div>` : "";
+  if (_progNoDatesOnly) list = list.filter(noDates);
   const showOwner = PROG_ME.canSeeAll && _progFilter !== "mine";
-  box.innerHTML = list.map(f => {
+  box.innerHTML = bar + list.map(f => {
     const dates = PROG_DATES.filter(d => d.friend_id === f.id);
     return `<div style="border-top:1px solid var(--border);padding:12px 0">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
         <div><strong style="font-size:15px">${esc(progLabel(f))}</strong>
           ${f.status === "Inactive" ? ` <span class="badge" style="background:#f3f4f6;color:#6b7280">Inactive</span>` : ""}
+          ${f.review_note ? ` <span class="badge" style="background:#fee2e2;color:#b91c1c;font-weight:700" title="Editing this Friend clears the marker">&#9888; ${esc(f.review_note)}</span>` : ""}
+          ${!dates.length ? ` <span class="badge" style="background:#fef3c7;color:#92400e;font-weight:700">&#128197; ${f.aplos_no_dates ? "No dates in Aplos &mdash; please add" : "No dates yet &mdash; please add"}</span>` : ""}
           ${showOwner ? ` <span style="font-size:12px;color:var(--gray)">&middot; ${esc(progName(f.owner_username) || "Unassigned")}</span>` : ""}</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button class="btn btn-outline btn-sm" data-act="adddate" data-id="${esc(f.id)}" onclick="progClick(this)">+ Date</button>
@@ -6258,8 +6268,8 @@ function renderProgFriends() {
       </div>
       ${f.notes ? `<div style="font-size:13px;color:#374151;margin:6px 0;white-space:pre-wrap">${esc(f.notes)}</div>` : ""}
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">
-        ${dates.length ? dates.map(d => `<span style="font-size:12px;background:#f9fafb;border:1px solid var(--border);border-radius:6px;padding:4px 8px">
-          ${esc(d.type_name)}${d.label ? " (" + esc(d.label) + ")" : ""}: <strong>${esc(progFmtDate(d))}</strong>
+        ${dates.length ? dates.map(d => `<span style="font-size:12px;${d.review_note ? "background:#fee2e2;border:1px solid #dc2626;color:#991b1b" : "background:#f9fafb;border:1px solid var(--border)"};border-radius:6px;padding:4px 8px"${d.review_note ? ` title="${esc(d.review_note)}"` : ""}>
+          ${d.review_note ? "&#9888; " : ""}${esc(d.type_name)}${d.label ? " (" + esc(d.label) + ")" : ""}: <strong>${esc(progFmtDate(d))}</strong>${d.review_note ? ` <em style="font-weight:700">&mdash; ${esc(d.review_note)}</em>` : ""}
           <a href="#" style="margin-left:6px" data-act="editdate" data-id="${esc(d.id)}" onclick="progClick(this);return false">edit</a>
           <a href="#" style="margin-left:4px;color:#991b1b" data-act="deldate" data-id="${esc(d.id)}" onclick="progClick(this);return false">&#10005;</a></span>`).join("")
           : `<span style="font-size:12px;color:var(--gray)">No dates yet.</span>`}
@@ -6405,6 +6415,8 @@ async function progClick(el) {
     } else if (act === "randomize") {
       if (!confirm("Shuffle the rotation order? The next new Friend will go to whoever lands first.")) return;
       await progAction("order_randomize"); showToast("Rotation order shuffled.", "success"); await loadProgramsData(); renderPrograms();
+    } else if (act === "togglenodates") {
+      _progNoDatesOnly = !_progNoDatesOnly; renderProgFriends();
     } else if (act === "pushon") {
       el.disabled = true;
       try { await progPushEnable(); } finally { el.disabled = false; }
@@ -6509,6 +6521,8 @@ function progOpenDateModal(friendId, dateId) {
 function progDateTypeChanged() {
   const opt = document.getElementById("progDateType").selectedOptions[0];
   document.getElementById("progDateRecurs").checked = opt ? opt.dataset.recurs === "1" : true;
+  const t = opt ? opt.value : "", lab = document.getElementById("progDateLabel");
+  lab.placeholder = t === "Death of relation" ? "Whose death? e.g. mother, sister, spouse (required)" : t === "Other date" ? "What is this date? (required)" : "e.g. Doctor visit";
 }
 async function progSaveDate() {
   const id = document.getElementById("progDateId").value, fid = document.getElementById("progDateFriendId").value;
@@ -6520,6 +6534,8 @@ async function progSaveDate() {
   };
   if (!row.type_name) { showToast("Choose a date type.", "error"); return; }
   if (!row.date_value) { showToast("Choose the date.", "error"); return; }
+  if (row.type_name === "Death of relation" && !row.label) { showToast("Say whose death it was (mother, sister, spouse...) in the note box.", "error"); return; }
+  if (row.type_name === "Other date" && !row.label) { showToast("Add a short note saying what this date is.", "error"); return; }
   try {
     if (id) await sbUpdate("MyBFFProgDates", id, row, "id");
     else await sbInsert("MyBFFProgDates", { ...row, friend_id: fid });

@@ -1,4 +1,4 @@
-const CACHE_VERSION = "mybff-v6.27-DEV-Nov30-2026";
+const CACHE_VERSION = "mybff-v6.29-DEV-Nov30-2026";
 const CACHE_NAME = `mybff-cache-${CACHE_VERSION}`;
 
 self.addEventListener('install', event => {
