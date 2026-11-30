@@ -2887,7 +2887,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.31-DEV · Nov 30 2026";
+const BUILD_VERSION = "v6.32-DEV · Nov 30 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -6445,29 +6445,34 @@ async function progPushCall(action, extra) { return workerCall({ method: "PUSH_A
 async function progPushRender() {
   const box = document.getElementById("progPushBox");
   if (!box) return;
-  const card = inner => `<div class="card" style="margin-bottom:20px;border-top:4px solid #2563eb"><div style="font-weight:700;font-size:16px;margin-bottom:4px">&#128241; Phone notifications</div>${inner}</div>`;
-  if (!progPushSupported()) {
-    box.innerHTML = progIsIOS() && !progIsStandalone()
-      ? card(`<div style="font-size:13px;color:var(--gray)">To get notifications on your iPhone or iPad (iOS 16.4 or newer): tap the <strong>Share</strong> button in Safari, choose <strong>Add to Home Screen</strong>, then open the Hub from the new icon on your Home Screen and come back to this page. You'll see the button to turn notifications on.</div>`)
-      : card(`<div style="font-size:13px;color:var(--gray)">This browser can't receive notifications. Your reminders still arrive by email and in the Due Soon list. Chrome, Edge, Firefox and Safari on a recent phone all work.</div>`);
-    return;
-  }
-  if (Notification.permission === "denied") {
-    box.innerHTML = card(`<div style="font-size:13px;color:#b91c1c">Notifications are blocked for this site in your browser settings. Allow notifications for the Hub in the browser's site settings, then reload this page.</div>`);
-    return;
-  }
-  let sub = null;
-  try { const reg = await navigator.serviceWorker.ready; sub = await reg.pushManager.getSubscription(); } catch (e) { /* treated as off */ }
-  if (sub) {
-    box.innerHTML = card(`<div style="font-size:13px;color:var(--gray);margin-bottom:10px">&#9989; On for this device. You'll get new-Friend offers, reminders, and your morning dates here.</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn btn-outline btn-sm" data-act="pushtest" onclick="progClick(this)">Send me a test</button>
-        <button class="btn btn-outline btn-sm" data-act="pushoff" onclick="progClick(this)">Turn off on this device</button>
-      </div>`);
+  const mem = PROG_ME && PROG_ME.member;
+  if (!mem) { box.innerHTML = ""; return; }   // only committee members choose how to be reminded
+  const row = (inner) => `<div style="padding:10px 0;border-top:1px solid var(--border)">${inner}</div>`;
+  const isPhone = progIsIOS() || /Android/i.test(navigator.userAgent);
+  let devHtml = "", devOn = false, devBox = "";
+  const supported = progPushSupported();
+  if (!supported) {
+    devHtml = progIsIOS() && !progIsStandalone()
+      ? `<div style="font-size:12px;color:var(--gray);margin-top:4px">To get these on your iPhone or iPad (iOS 16.4 or newer): tap <strong>Share</strong> in Safari, choose <strong>Add to Home Screen</strong>, open the Hub from the new icon, and come back to this page. The checkbox will then work.</div>`
+      : `<div style="font-size:12px;color:var(--gray);margin-top:4px">This browser can't show notifications. Email and the Due Soon list still work.</div>`;
+    devBox = "disabled";
+  } else if (Notification.permission === "denied") {
+    devHtml = `<div style="font-size:12px;color:var(--gray);margin-top:4px">Notifications are blocked for this site in this browser. If you want them, allow notifications for the Hub in the browser's site settings, then reload.</div>`;
+    devBox = "disabled";
   } else {
-    box.innerHTML = card(`<div style="font-size:13px;color:var(--gray);margin-bottom:10px">Get new-Friend offers, reminders, and your morning dates as a notification on this device. You can do this on each phone or computer you use.</div>
-      <button class="btn btn-gold btn-sm" data-act="pushon" onclick="progClick(this)">Turn on notifications</button>`);
+    try { const reg = await navigator.serviceWorker.ready; devOn = !!(await reg.pushManager.getSubscription()); } catch (e) { /* treated as off */ }
+    if (devOn) devHtml = `<div style="margin-top:6px"><button class="btn btn-outline btn-sm" data-act="pushtest" onclick="progClick(this)">Send me a test</button></div>`;
   }
+  const emailOn = mem.notify_email_on !== false;
+  const nothing = !emailOn && !devOn;
+  box.innerHTML = `<div class="card" style="margin-bottom:20px;border-top:4px solid #2563eb">
+    <div style="font-weight:700;font-size:16px;margin-bottom:2px">&#128276; How do you want to be reminded?</div>
+    <div style="font-size:12px;color:var(--gray);margin-bottom:6px">Pick any or all. This only affects you.</div>
+    ${row(`<label style="display:flex;gap:8px;align-items:flex-start;font-size:14px"><input type="checkbox" checked disabled style="margin-top:3px"> <span><strong>In the Hub</strong> <span style="color:var(--gray);font-size:12px">&mdash; the Due Soon list above (always on)</span></span></label>`)}
+    ${row(`<label style="display:flex;gap:8px;align-items:flex-start;font-size:14px"><input type="checkbox" data-act="prefemail" onclick="progClick(this)" ${emailOn ? "checked" : ""} ${mem.notify_email ? "" : "disabled"} style="margin-top:3px"> <span><strong>Email</strong> <span style="color:var(--gray);font-size:12px">&mdash; one morning email of upcoming dates, plus new-Friend offers${mem.notify_email ? " to " + esc(mem.notify_email) : ""}</span></span></label>${mem.notify_email ? "" : `<div style="font-size:12px;color:#92400e;margin-top:4px">No email address is saved for you yet. Ask an Admin to add one.</div>`}`)}
+    ${row(`<label style="display:flex;gap:8px;align-items:flex-start;font-size:14px"><input type="checkbox" data-act="pushtoggle" onclick="progClick(this)" ${devOn ? "checked" : ""} ${devBox} style="margin-top:3px"> <span><strong>${isPhone ? "Notifications on this phone" : "Notifications on this computer"}</strong> <span style="color:var(--gray);font-size:12px">&mdash; a short alert on this device${isPhone ? "" : " (optional)"}. Turn on separately for each device you use.</span></span></label>${devHtml}`)}
+    ${nothing ? `<div style="font-size:12px;color:#92400e;margin-top:8px">&#9888; With email and notifications both off, you'll only see new-Friend offers and reminders when you open the Hub.</div>` : ""}
+  </div>`;
 }
 
 async function progPushEnable() {
@@ -6533,6 +6538,17 @@ async function progClick(el) {
       await progAction("order_randomize"); showToast("Rotation order shuffled.", "success"); await loadProgramsData(); renderPrograms();
     } else if (act === "togglenodates") {
       _progNoDatesOnly = !_progNoDatesOnly; renderProgFriends();
+    } else if (act === "prefemail") {
+      const want = el.checked; el.disabled = true;
+      try {
+        await progAction("prefs_save", { email: want });
+        if (PROG_ME && PROG_ME.member) PROG_ME.member.notify_email_on = want;
+        showToast(want ? "Email reminders are on." : "Email reminders are off.", "success");
+      } finally { await progPushRender(); }
+    } else if (act === "pushtoggle") {
+      const want = el.checked; el.disabled = true;
+      try { if (want) await progPushEnable(); else await progPushDisable(); }
+      finally { await progPushRender(); }
     } else if (act === "pushon") {
       el.disabled = true;
       try { await progPushEnable(); } finally { el.disabled = false; }
