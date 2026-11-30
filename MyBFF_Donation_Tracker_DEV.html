@@ -1750,6 +1750,14 @@ if ('serviceWorker' in navigator) {
         <textarea class="form-input" id="progNotes" maxlength="500" rows="4" oninput="document.getElementById('progNotesCount').textContent=this.value.length"></textarea>
         <div style="font-size:11px;color:#92400e;margin-top:4px">&#128274; First name and last initial only. Do not put a Friend's full name here.</div>
       </div>
+      <div class="form-group" id="progDeceasedRow" style="display:none">
+        <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="progDeceased" onchange="document.getElementById('progDeceasedOnRow').style.display=this.checked&&!this.dataset.hasDod?'':'none'"> This Friend has passed away</label>
+        <div id="progDeceasedOnRow" style="display:none;margin-top:8px">
+          <label class="form-label" style="font-size:12px">Date of death <span style="color:var(--gray);font-weight:400">(optional; adds a yearly reminder)</span></label>
+          <input type="date" class="form-input" id="progDeceasedOn" style="max-width:200px">
+        </div>
+        <div style="font-size:11px;color:var(--gray);margin-top:4px">Birthday and other reminders stop. The date of death and death-of-relation reminders continue.</div>
+      </div>
       <div class="form-group" id="progStatusRow" style="display:none">
         <label class="form-label">Status</label>
         <select class="form-select" id="progStatus"><option value="Active">Active</option><option value="Inactive">Inactive (no reminders)</option></select>
@@ -1759,6 +1767,31 @@ if ('serviceWorker' in navigator) {
     <div class="form-actions">
       <button class="btn btn-outline" onclick="closeModal('progFriendModal')">Cancel</button>
       <button class="btn btn-gold" id="progFriendSaveBtn" onclick="progSaveFriend()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- PROGRAMS: RELATED FRIEND MODAL -->
+<div class="modal-overlay" id="progRelModal">
+  <div class="modal" style="max-width:420px">
+    <button class="modal-close" onclick="closeModal('progRelModal')">&#10005;</button>
+    <div class="modal-title" id="progRelTitle">Related Friend</div>
+    <input type="hidden" id="progRelFriendId">
+    <div class="form-grid single">
+      <div class="form-group">
+        <label class="form-label">Which Friend are they related to? <span class="req">*</span></label>
+        <select class="form-select" id="progRelOther"></select>
+      </div>
+      <div class="form-group">
+        <label class="form-label" id="progRelRelLabel">Relationship <span class="req">*</span></label>
+        <select class="form-select" id="progRelType" onchange="document.getElementById('progRelCustom').style.display=this.value==='__other'?'':'none'"></select>
+        <input type="text" class="form-input" id="progRelCustom" maxlength="40" placeholder="For example: step-mother" style="display:none;margin-top:6px" autocomplete="off">
+      </div>
+      <div style="font-size:12px;color:var(--gray)">Related Friends are shown together in the list instead of alphabetically.</div>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-outline" onclick="closeModal('progRelModal')">Cancel</button>
+      <button class="btn btn-gold" id="progRelSaveBtn" onclick="progSaveRel()">Link</button>
     </div>
   </div>
 </div>
@@ -2854,7 +2887,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.30-DEV · Nov 30 2026";
+const BUILD_VERSION = "v6.31-DEV · Nov 30 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -2873,7 +2906,7 @@ function forceLogin(msg) {
   setSession(null);
   sessionStorage.removeItem("bff_user");
   currentUser = null;
-  PROG_ME = null; PROG_FRIENDS = []; PROG_DATES = []; PROG_OFFERS = []; PROG_MEMBERS = []; PROG_TYPES = []; PROG_STATE = null;
+  PROG_ME = null; PROG_FRIENDS = []; PROG_DATES = []; PROG_OFFERS = []; PROG_MEMBERS = []; PROG_TYPES = []; PROG_STATE = null; PROG_RELS = [];
   const progTab = document.getElementById("navProgramsTab"); if (progTab) progTab.style.display = "none";
   const cpm = document.getElementById("changePwModal"); if (cpm) { cpm.classList.remove("open"); cpm.dataset.locked = ""; }
   document.getElementById("appShell").style.display = "none";
@@ -6076,7 +6109,7 @@ document.addEventListener("click", e => {
 //   Friends are first name + last initial only. The Worker decides who may
 //   read what; this code just shows what it is given.
 // ═══════════════════════════════════════════════════════════
-let PROG_ME = null, PROG_FRIENDS = [], PROG_DATES = [], PROG_OFFERS = [], PROG_MEMBERS = [], PROG_TYPES = [], PROG_STATE = null;
+let PROG_ME = null, PROG_FRIENDS = [], PROG_DATES = [], PROG_OFFERS = [], PROG_MEMBERS = [], PROG_TYPES = [], PROG_STATE = null, PROG_RELS = [];
 let _progFilter = "mine";
 let _progNoDatesOnly = false;
 const PROG_MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
@@ -6131,6 +6164,7 @@ function progDueItems() {
   PROG_DATES.forEach(d => {
     const f = PROG_FRIENDS.find(x => x.id === d.friend_id);
     if (!f || f.status !== "Active") return;
+    if (f.deceased && !PROG_KEEP_IF_DECEASED.includes(d.type_name)) return;   // a deceased Friend keeps only the death-related reminders
     if (!PROG_ME?.canSeeAll && f.owner_username !== currentUser.username) return;
     if (PROG_ME?.canSeeAll && _progFilter === "mine" && f.owner_username !== currentUser.username) return;
     const st = progDueState(d, today);
@@ -6155,13 +6189,15 @@ async function loadProgramsAccess() {
 async function loadProgramsData() {
   if (!PROG_ME || !PROG_ME.allowed) return;
   const grab = async (t, f) => { try { return await sbGet(t, f); } catch (e) { logFail("loading " + t, e, false); return null; } };
-  const [fr, dt, of, mb, ty, st] = await Promise.all([
+  const [fr, dt, of, mb, ty, st, rl] = await Promise.all([
     grab("MyBFFProgFriends", "order=first_name.asc"), grab("MyBFFProgDates", "order=date_value.asc"),
     grab("MyBFFProgOffers", "order=offered_at.desc"), grab("MyBFFProgMembers", "order=rotation_order.asc"),
-    grab("MyBFFProgDateTypes", "order=sort_order.asc"), grab("MyBFFProgState", "")
+    grab("MyBFFProgDateTypes", "order=sort_order.asc"), grab("MyBFFProgState", ""),
+    grab("MyBFFProgRelations", "")
   ]);
   if (fr) PROG_FRIENDS = fr; if (dt) PROG_DATES = dt; if (of) PROG_OFFERS = of;
   if (mb) PROG_MEMBERS = mb; if (ty) PROG_TYPES = ty; if (st) PROG_STATE = st[0] || null;
+  PROG_RELS = Array.isArray(rl) ? rl : [];
   updateProgBadge();
   if (document.getElementById("page-programs")?.classList.contains("active")) renderPrograms();
 }
@@ -6241,6 +6277,30 @@ function renderProgAssign() {
   </div>`;
 }
 
+// Relationship stored as "what the related Friend is to this Friend" (friend_id). Seen from the other side we show the inverse.
+const PROG_REL_CHOICES = ["Mother", "Father", "Parent", "Son", "Daughter", "Child", "Sister", "Brother", "Sibling", "Spouse", "Partner", "Grandparent", "Grandchild", "Aunt/Uncle", "Niece/Nephew", "Cousin"];
+const PROG_REL_INVERSE = { mother: "Child", father: "Child", parent: "Child", son: "Parent", daughter: "Parent", child: "Parent", sister: "Sibling", brother: "Sibling", sibling: "Sibling", spouse: "Spouse", partner: "Partner", grandparent: "Grandchild", grandchild: "Grandparent", "aunt/uncle": "Niece/Nephew", "niece/nephew": "Aunt/Uncle", cousin: "Cousin" };
+function progRelFor(friendId) {   // [{rel, other, text}] for one Friend
+  const out = [];
+  PROG_RELS.forEach(r => {
+    if (r.friend_id === friendId) out.push({ rel: r, otherId: r.related_friend_id, text: r.relationship });
+    else if (r.related_friend_id === friendId) out.push({ rel: r, otherId: r.friend_id, text: PROG_REL_INVERSE[String(r.relationship).toLowerCase()] || r.relationship });
+  });
+  return out;
+}
+// Keep linked Friends together: group connected Friends, order groups by their first alphabetical member.
+function progGroupRelated(list) {
+  const byId = new Map(list.map(f => [f.id, f])), parent = new Map(list.map(f => [f.id, f.id]));
+  const find = x => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); } return x; };
+  PROG_RELS.forEach(r => { if (byId.has(r.friend_id) && byId.has(r.related_friend_id)) parent.set(find(r.friend_id), find(r.related_friend_id)); });
+  const groups = new Map();
+  list.forEach(f => { const k = find(f.id); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(f); });
+  const cmp = (a, b) => progLabel(a).localeCompare(progLabel(b), undefined, { sensitivity: "base" });
+  const arr = [...groups.values()].map(g => g.sort(cmp));
+  arr.sort((a, b) => cmp(a[0], b[0]));
+  return arr;   // array of groups
+}
+
 function progVisibleFriends() {
   const me = currentUser.username;
   if (!PROG_ME.canSeeAll) return PROG_FRIENDS.filter(f => f.owner_username === me && f.status !== "Pending");
@@ -6268,22 +6328,28 @@ function renderProgFriends() {
       <button class="btn btn-outline btn-sm" data-act="togglenodates" onclick="progClick(this)">${_progNoDatesOnly ? "Show everyone" : "Show only these"}</button></div>` : "";
   if (_progNoDatesOnly) list = list.filter(noDates);
   const showOwner = PROG_ME.canSeeAll && _progFilter !== "mine";
-  box.innerHTML = bar + list.map(f => {
+  const groups = progGroupRelated(list);
+  box.innerHTML = bar + groups.map(g => g.map((f, gi) => {
     const dates = PROG_DATES.filter(d => d.friend_id === f.id);
-    return `<div style="border-top:1px solid var(--border);padding:12px 0">
+    const links = progRelFor(f.id);
+    const inGroup = g.length > 1;
+    return `<div style="border-top:${inGroup && gi > 0 ? "1px dashed var(--border)" : "1px solid var(--border)"};padding:12px 0 12px ${inGroup ? "10px" : "0"};${inGroup ? "border-left:3px solid #c7d2fe;background:#fafaff" : ""}">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
         <div><strong style="font-size:15px">${esc(progLabel(f))}</strong>
+          ${f.deceased ? ` <span class="badge" style="background:#e5e7eb;color:#374151">Deceased</span>` : ""}
           ${f.status === "Inactive" ? ` <span class="badge" style="background:#f3f4f6;color:#6b7280">Inactive</span>` : ""}
           ${f.review_note ? ` <span class="badge" style="background:#fee2e2;color:#b91c1c;font-weight:700" title="Editing this Friend clears the marker">&#9888; ${esc(f.review_note)}</span>` : ""}
           ${!dates.length ? ` <span class="badge" style="background:#fef3c7;color:#92400e;font-weight:700">&#128197; ${f.aplos_no_dates ? "No dates in Aplos &mdash; please add" : "No dates yet &mdash; please add"}</span>` : ""}
           ${showOwner ? ` <span style="font-size:12px;color:var(--gray)">&middot; ${esc(progName(f.owner_username) || "Unassigned")}</span>` : ""}</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button class="btn btn-outline btn-sm" data-act="adddate" data-id="${esc(f.id)}" onclick="progClick(this)">+ Date</button>
+          <button class="btn btn-outline btn-sm" data-act="addrel" data-id="${esc(f.id)}" onclick="progClick(this)">+ Related</button>
           <button class="btn btn-outline btn-sm" data-act="editfriend" data-id="${esc(f.id)}" onclick="progClick(this)">&#9998; Edit</button>
           ${PROG_ME.canSeeAll ? `<button class="btn btn-outline btn-sm" style="color:#991b1b" data-act="delfriend" data-id="${esc(f.id)}" onclick="progClick(this)">Delete</button>` : ""}
         </div>
       </div>
       ${f.notes ? `<div style="font-size:13px;color:#374151;margin:6px 0;white-space:pre-wrap">${esc(f.notes)}</div>` : ""}
+      ${links.length ? `<div style="font-size:12px;margin:6px 0;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span style="color:var(--gray)">&#128106; Related:</span>${links.map(l => { const o = PROG_FRIENDS.find(x => x.id === l.otherId); return `<span style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:12px;padding:2px 8px">${esc(l.text)}: <strong>${esc(o ? progLabel(o) : "Friend")}</strong>${o && o.deceased ? " (deceased)" : ""} <a href="#" style="margin-left:4px;color:#991b1b" title="Remove this link" data-act="delrel" data-id="${esc(l.rel.id)}" onclick="progClick(this);return false">&#10005;</a></span>`; }).join("")}</div>` : ""}
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">
         ${dates.length ? dates.map(d => `<span style="font-size:12px;${d.review_note ? "background:#fee2e2;border:1px solid #dc2626;color:#991b1b" : "background:#f9fafb;border:1px solid var(--border)"};border-radius:6px;padding:4px 8px"${d.review_note ? ` title="${esc(d.review_note)}"` : ""}>
           ${d.review_note ? "&#9888; " : ""}${esc(d.type_name)}${d.label ? " (" + esc(d.label) + ")" : ""}: <strong>${esc(progFmtDate(d))}</strong>${d.review_note ? ` <em style="font-weight:700">&mdash; ${esc(d.review_note)}</em>` : ""}${!progIsDefaultRemind(d) ? ` <span style="color:#1d4ed8" title="Reminders for this date">&#128276; ${esc(progRemindText(d))}</span>` : ""}
@@ -6291,7 +6357,35 @@ function renderProgFriends() {
           <a href="#" style="margin-left:4px;color:#991b1b" data-act="deldate" data-id="${esc(d.id)}" onclick="progClick(this);return false">&#10005;</a></span>`).join("")
           : `<span style="font-size:12px;color:var(--gray)">No dates yet.</span>`}
       </div></div>`;
-  }).join("");
+  }).join("")).join("");
+}
+
+function progOpenRelModal(friendId) {
+  const f = PROG_FRIENDS.find(x => x.id === friendId); if (!f) return;
+  document.getElementById("progRelFriendId").value = friendId;
+  document.getElementById("progRelTitle").textContent = "Related to " + progLabel(f);
+  const linked = new Set(progRelFor(friendId).map(l => l.otherId));
+  const pool = PROG_FRIENDS.filter(x => x.id !== friendId && x.status !== "Pending" && !linked.has(x.id) && (PROG_ME.canSeeAll || x.owner_username === currentUser.username))
+    .sort((a, b) => progLabel(a).localeCompare(progLabel(b), undefined, { sensitivity: "base" }));
+  if (!pool.length) { showToast("There is no other Friend available to link.", "error"); return; }
+  document.getElementById("progRelOther").innerHTML = `<option value="">Choose a Friend…</option>` + pool.map(x => `<option value="${esc(x.id)}">${esc(progLabel(x))}${PROG_ME.canSeeAll && x.owner_username ? " — " + esc(progName(x.owner_username)) : ""}</option>`).join("");
+  document.getElementById("progRelType").innerHTML = `<option value="">Choose…</option>` + PROG_REL_CHOICES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("") + `<option value="__other">Other…</option>`;
+  document.getElementById("progRelCustom").value = ""; document.getElementById("progRelCustom").style.display = "none";
+  document.getElementById("progRelRelLabel").innerHTML = `The Friend you pick is ${esc(progLabel(f))}'s… <span class="req">*</span>`;
+  openModal("progRelModal");
+}
+async function progSaveRel() {
+  const fid = document.getElementById("progRelFriendId").value, other = document.getElementById("progRelOther").value;
+  let rel = document.getElementById("progRelType").value;
+  if (rel === "__other") rel = document.getElementById("progRelCustom").value.trim();
+  if (!other) { showToast("Choose the Friend they are related to.", "error"); return; }
+  if (!rel) { showToast("Choose how they are related.", "error"); return; }
+  const btn = document.getElementById("progRelSaveBtn"); btn.disabled = true;
+  try {
+    await sbInsert("MyBFFProgRelations", { friend_id: fid, related_friend_id: other, relationship: rel });
+    closeModal("progRelModal"); await loadProgramsData(); renderPrograms();
+  } catch (e) { logFail("Linking Friends", e, true); }
+  finally { btn.disabled = false; }
 }
 
 function renderProgCommittee() {
@@ -6424,11 +6518,16 @@ async function progClick(el) {
       await sbDelete("MyBFFProgDates", id, "id");
       PROG_DATES = PROG_DATES.filter(x => x.id !== id); updateProgBadge(); renderPrograms();
     } else if (act === "editfriend") progOpenFriendModal(id);
-    else if (act === "delfriend") {
+    else if (act === "addrel") progOpenRelModal(id);
+    else if (act === "delrel") {
+      if (!confirm("Remove the link between these two Friends?")) return;
+      await sbDelete("MyBFFProgRelations", id, "id");
+      PROG_RELS = PROG_RELS.filter(x => x.id !== id); renderPrograms();
+    } else if (act === "delfriend") {
       const f = PROG_FRIENDS.find(x => x.id === id);
       if (!f || !confirm(`Delete ${progLabel(f)} and all of their dates? This cannot be undone. (To stop reminders but keep the record, set them to Inactive instead.)`)) return;
       await sbDelete("MyBFFProgFriends", id, "id");
-      PROG_FRIENDS = PROG_FRIENDS.filter(x => x.id !== id); PROG_DATES = PROG_DATES.filter(x => x.friend_id !== id); updateProgBadge(); renderPrograms();
+      PROG_FRIENDS = PROG_FRIENDS.filter(x => x.id !== id); PROG_DATES = PROG_DATES.filter(x => x.friend_id !== id); PROG_RELS = PROG_RELS.filter(x => x.friend_id !== id && x.related_friend_id !== id); updateProgBadge(); renderPrograms();
     } else if (act === "randomize") {
       if (!confirm("Shuffle the rotation order? The next new Friend will go to whoever lands first.")) return;
       await progAction("order_randomize"); showToast("Rotation order shuffled.", "success"); await loadProgramsData(); renderPrograms();
@@ -6478,6 +6577,13 @@ function progOpenFriendModal(id) {
   document.getElementById("progNotes").value = f ? (f.notes || "") : "";
   document.getElementById("progNotesCount").textContent = f ? (f.notes || "").length : 0;
   document.getElementById("progStatusRow").style.display = f && f.status !== "Pending" ? "" : "none";
+  const dRow = document.getElementById("progDeceasedRow"), dBox = document.getElementById("progDeceased");
+  dRow.style.display = f && f.status !== "Pending" ? "" : "none";
+  dBox.checked = !!(f && f.deceased);
+  const hasDod = !!(f && PROG_DATES.some(x => x.friend_id === f.id && x.type_name === "Date of death"));
+  dBox.dataset.hasDod = hasDod ? "1" : "";
+  document.getElementById("progDeceasedOn").value = "";
+  document.getElementById("progDeceasedOnRow").style.display = dBox.checked && !hasDod ? "" : "none";
   if (f && f.status !== "Pending") document.getElementById("progStatus").value = f.status;
   const note = document.getElementById("progNewFriendNote");
   if (f) note.textContent = "";
@@ -6509,8 +6615,12 @@ async function progSaveFriend() {
   try {
     if (id) {
       const f = PROG_FRIENDS.find(x => x.id === id);
-      if (f && f.status !== "Pending") body.status = document.getElementById("progStatus").value;
+      if (f && f.status !== "Pending") { body.status = document.getElementById("progStatus").value; body.deceased = document.getElementById("progDeceased").checked; }
       await sbUpdate("MyBFFProgFriends", id, body, "id");
+      const dod = document.getElementById("progDeceasedOn").value;
+      if (body.deceased && dod && !PROG_DATES.some(x => x.friend_id === id && x.type_name === "Date of death")) {
+        await sbInsert("MyBFFProgDates", { friend_id: id, type_name: "Date of death", date_value: dod, recurs: true });
+      }
     } else {
       const r = await progAction("friend_create", body);
       showToast(`${progLabel(r.friend)} was offered to ${progName(r.offer.offered_to)}.`, "success");
@@ -6542,6 +6652,7 @@ function progDateTypeChanged() {
   const t = opt ? opt.value : "", lab = document.getElementById("progDateLabel");
   lab.placeholder = t === "Death of relation" ? "Whose death? e.g. mother, sister, spouse (required)" : t === "Other date" ? "What is this date? (required)" : "e.g. Doctor visit";
 }
+const PROG_KEEP_IF_DECEASED = ["Date of death", "Death of relation"];
 const PROG_DEFAULT_REMIND = [7, 1, 0];
 const PROG_REMIND_PRESETS = [60, 30, 14, 7, 3, 1, 0];
 function progRemindDays(d) {
