@@ -392,6 +392,17 @@ a:hover { text-decoration: underline; }
 .ct-email         { background:#fef3c7;color:#92400e; }
 .ct-flyer         { background:#d1fae5;color:#065f46; }
 .ct-other         { background:#f3f4f6;color:#374151; }
+.progTabBtn{background:none;border:none;border-bottom:3px solid transparent;margin-bottom:-2px;padding:10px 16px;font-size:15px;font-weight:600;color:var(--gray);cursor:pointer;font-family:inherit}
+.progTabBtn.active{color:var(--navy);border-bottom-color:var(--gold, #c9a227)}
+.progTabBtn:hover{color:var(--navy)}
+.progChip{border:1.5px solid var(--border);background:white;border-radius:20px;padding:4px 10px;font-size:12px;cursor:pointer;font-family:inherit;color:#374151}
+.progChip.active{background:var(--navy);color:white;border-color:var(--navy)}
+.progMsg{max-width:92%;padding:10px 14px;border-radius:12px;font-size:14px;line-height:1.5;margin:8px 0;word-wrap:break-word}
+.progMsg.user{background:var(--navy);color:white;margin-left:auto;white-space:pre-wrap}
+.progMsg.ai{background:#f3f4f6;color:#111827;margin-right:auto}
+.progMsg.ai p{margin:0 0 8px}.progMsg.ai p:last-child{margin-bottom:0}
+.progMsg.ai ul,.progMsg.ai ol{margin:4px 0 8px 20px;padding:0}
+.progMsg.ai a{color:#1d4ed8}
 </style>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
@@ -1069,6 +1080,24 @@ if ('serviceWorker' in navigator) {
       <div id="progUnavailable" style="display:none" class="card"><div style="font-size:14px;color:var(--gray)">The Programs area is not set up yet. An Admin needs to run the Programs SQL in Supabase.</div></div>
       <div id="progBody">
         <div id="progOffersBox"></div>
+        <div id="progTabs" role="tablist" style="display:flex;gap:6px;border-bottom:2px solid var(--border);margin-bottom:18px">
+          <button class="progTabBtn" id="progTabBtnFriends" role="tab" onclick="progSetTab('friends')">&#128101; Friends</button>
+          <button class="progTabBtn" id="progTabBtnResources" role="tab" onclick="progSetTab('resources')">&#129517; Resources</button>
+        </div>
+        <div id="progTabResources" style="display:none">
+          <div id="progResNote" style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:8px 12px;margin-bottom:16px">This is MyBFF's internal resource directory, not a promise that any outside organization will help. Programs, funding, service areas and eligibility change, so confirm by phone before telling a Friend that help is available. We provide resource navigation, not legal or medical advice.</div>
+          <div id="progGuideBox"></div>
+          <div class="card" style="margin-bottom:20px">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+              <div style="font-weight:700;font-size:16px">Resource Directory</div>
+              <button class="btn btn-gold btn-sm" onclick="progOpenResModal('', '')">+ Add resource</button>
+            </div>
+            <input type="search" class="form-input" id="progResSearch" placeholder="Search resources (name, need, phone, city…)" oninput="progResSearchChanged(this.value)" autocomplete="off" style="margin-bottom:10px;width:100%">
+            <div id="progResChips" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px"></div>
+            <div id="progResList"></div>
+          </div>
+        </div>
+        <div id="progTabFriends">
         <div id="progPushBox"></div>
         <div class="card" style="margin-bottom:20px;border-top:4px solid #f59e0b">
           <div style="font-weight:700;font-size:16px;margin-bottom:4px">&#9200; Due Soon</div>
@@ -1086,6 +1115,7 @@ if ('serviceWorker' in navigator) {
         </div>
         <div id="progCommitteeBox"></div>
         <div id="progTypesBox"></div>
+        </div>
       </div>
     </div>
 
@@ -1767,6 +1797,35 @@ if ('serviceWorker' in navigator) {
     <div class="form-actions">
       <button class="btn btn-outline" onclick="closeModal('progFriendModal')">Cancel</button>
       <button class="btn btn-gold" id="progFriendSaveBtn" onclick="progSaveFriend()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- PROGRAMS: RESOURCE MODAL -->
+<div class="modal-overlay" id="progResModal">
+  <div class="modal" style="max-width:640px">
+    <button class="modal-close" onclick="closeModal('progResModal')">&#10005;</button>
+    <div class="modal-title" id="progResModalTitle">Add resource</div>
+    <input type="hidden" id="progResId">
+    <div class="form-grid single">
+      <div class="form-group"><label class="form-label">Name <span class="req">*</span></label><input type="text" class="form-input" id="progResName" maxlength="150" autocomplete="off"></div>
+      <div class="form-group"><label class="form-label">Category <span class="req">*</span></label><select class="form-select" id="progResCategory"></select></div>
+      <div class="form-group"><label class="form-label">Kind <span class="req">*</span></label><select class="form-select" id="progResKind"></select></div>
+      <div class="form-group"><label class="form-label">What it may provide</label><textarea class="form-input form-textarea" id="progResProvides" rows="3" maxlength="2500"></textarea></div>
+      <div class="form-group"><label class="form-label">Service area</label><input type="text" class="form-input" id="progResArea" maxlength="2500"></div>
+      <div class="form-group"><label class="form-label">Who qualifies</label><textarea class="form-input form-textarea" id="progResWho" rows="2" maxlength="2500"></textarea></div>
+      <div class="form-group"><label class="form-label">Cost</label><input type="text" class="form-input" id="progResCost" maxlength="2500"></div>
+      <div class="form-group"><label class="form-label">How to apply / refer</label><textarea class="form-input form-textarea" id="progResApply" rows="3" maxlength="2500"></textarea></div>
+      <div class="form-group"><label class="form-label">Phone</label><input type="text" class="form-input" id="progResPhone" maxlength="2500"></div>
+      <div class="form-group"><label class="form-label">Website</label><input type="url" class="form-input" id="progResWeb" maxlength="2500" placeholder="https://"></div>
+      <div class="form-group"><label class="form-label">Possible MyBFF use</label><textarea class="form-input form-textarea" id="progResUse" rows="3" maxlength="2500"></textarea></div>
+      <div class="form-group"><label class="form-label">Status / note</label><textarea class="form-input form-textarea" id="progResStatus" rows="2" maxlength="2500"></textarea></div>
+      <div class="form-group"><label class="form-label">MyBFF contact and experience <span style="color:var(--gray);font-weight:400">(who you spoke with, what happened)</span></label><textarea class="form-input form-textarea" id="progResContact" rows="2" maxlength="2500"></textarea></div>
+      <div class="form-group"><label class="form-label">Last verified <span style="color:var(--gray);font-weight:400">(date you confirmed it)</span></label><input type="text" class="form-input" id="progResVerified" maxlength="60" placeholder="For example: December 1, 2026"></div>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-outline" onclick="closeModal('progResModal')">Cancel</button>
+      <button class="btn btn-gold" id="progResSaveBtn" onclick="progSaveRes()">Save</button>
     </div>
   </div>
 </div>
@@ -2887,7 +2946,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.32-DEV · Nov 30 2026";
+const BUILD_VERSION = "v6.33-DEV · Dec 1 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -2906,7 +2965,7 @@ function forceLogin(msg) {
   setSession(null);
   sessionStorage.removeItem("bff_user");
   currentUser = null;
-  PROG_ME = null; PROG_FRIENDS = []; PROG_DATES = []; PROG_OFFERS = []; PROG_MEMBERS = []; PROG_TYPES = []; PROG_STATE = null; PROG_RELS = [];
+  PROG_ME = null; PROG_FRIENDS = []; PROG_DATES = []; PROG_OFFERS = []; PROG_MEMBERS = []; PROG_TYPES = []; PROG_STATE = null; PROG_RELS = []; PROG_RESOURCES = []; PROG_TAB = "friends"; PROG_GUIDE_MSGS = []; PROG_GUIDE_BUSY = false;
   const progTab = document.getElementById("navProgramsTab"); if (progTab) progTab.style.display = "none";
   const cpm = document.getElementById("changePwModal"); if (cpm) { cpm.classList.remove("open"); cpm.dataset.locked = ""; }
   document.getElementById("appShell").style.display = "none";
@@ -6109,7 +6168,7 @@ document.addEventListener("click", e => {
 //   Friends are first name + last initial only. The Worker decides who may
 //   read what; this code just shows what it is given.
 // ═══════════════════════════════════════════════════════════
-let PROG_ME = null, PROG_FRIENDS = [], PROG_DATES = [], PROG_OFFERS = [], PROG_MEMBERS = [], PROG_TYPES = [], PROG_STATE = null, PROG_RELS = [];
+let PROG_ME = null, PROG_FRIENDS = [], PROG_DATES = [], PROG_OFFERS = [], PROG_MEMBERS = [], PROG_TYPES = [], PROG_STATE = null, PROG_RELS = [], PROG_RESOURCES = [], PROG_TAB = "friends";
 let _progFilter = "mine";
 let _progNoDatesOnly = false;
 const PROG_MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
@@ -6189,15 +6248,16 @@ async function loadProgramsAccess() {
 async function loadProgramsData() {
   if (!PROG_ME || !PROG_ME.allowed) return;
   const grab = async (t, f) => { try { return await sbGet(t, f); } catch (e) { logFail("loading " + t, e, false); return null; } };
-  const [fr, dt, of, mb, ty, st, rl] = await Promise.all([
+  const [fr, dt, of, mb, ty, st, rl, rs] = await Promise.all([
     grab("MyBFFProgFriends", "order=first_name.asc"), grab("MyBFFProgDates", "order=date_value.asc"),
     grab("MyBFFProgOffers", "order=offered_at.desc"), grab("MyBFFProgMembers", "order=rotation_order.asc"),
     grab("MyBFFProgDateTypes", "order=sort_order.asc"), grab("MyBFFProgState", ""),
-    grab("MyBFFProgRelations", "")
+    grab("MyBFFProgRelations", ""), grab("MyBFFProgResources", "order=category.asc,sort_order.asc,name.asc")
   ]);
   if (fr) PROG_FRIENDS = fr; if (dt) PROG_DATES = dt; if (of) PROG_OFFERS = of;
   if (mb) PROG_MEMBERS = mb; if (ty) PROG_TYPES = ty; if (st) PROG_STATE = st[0] || null;
   PROG_RELS = Array.isArray(rl) ? rl : [];
+  if (Array.isArray(rs)) PROG_RESOURCES = rs;
   updateProgBadge();
   if (document.getElementById("page-programs")?.classList.contains("active")) renderPrograms();
 }
@@ -6223,8 +6283,9 @@ function renderPrograms() {
   if (!PROG_ME || !PROG_ME.allowed) { body.style.display = "none"; un.style.display = ""; return; }
   un.style.display = "none"; body.style.display = "";
   document.getElementById("progNewFriendBtn").style.display = PROG_ME.canAssign ? "" : "none";
-  renderProgOffers(); renderProgDue(); renderProgAssign(); renderProgFriends(); renderProgCommittee(); renderProgTypes();
-  progPushRender();
+  renderProgOffers(); progApplyTab();
+  if (PROG_TAB === "resources") { renderProgResources(); renderProgGuide(); }
+  else { renderProgDue(); renderProgAssign(); renderProgFriends(); renderProgCommittee(); renderProgTypes(); progPushRender(); }
 }
 
 function renderProgOffers() {
@@ -6430,6 +6491,208 @@ function renderProgTypes() {
     </div></div>`;
 }
 
+
+// ── Programs sub-tabs: Friends | Resources ──────────────────
+function progSetTab(t) { PROG_TAB = t === "resources" ? "resources" : "friends"; renderPrograms(); }
+function progApplyTab() {
+  const res = PROG_TAB === "resources";
+  document.getElementById("progTabFriends").style.display = res ? "none" : "";
+  document.getElementById("progTabResources").style.display = res ? "" : "none";
+  document.getElementById("progTabBtnFriends").classList.toggle("active", !res);
+  document.getElementById("progTabBtnResources").classList.toggle("active", res);
+  document.getElementById("progTabBtnFriends").setAttribute("aria-selected", String(!res));
+  document.getElementById("progTabBtnResources").setAttribute("aria-selected", String(res));
+  document.getElementById("progNewFriendBtn").style.display = !res && PROG_ME && PROG_ME.canAssign ? "" : "none";
+}
+
+// ── Resources directory ─────────────────────────────────────
+const PROG_RES_CATEGORIES = ["Food, Meals & Groceries", "Lodging", "Transportation", "Financial Help & Household Expenses", "Housing Stability, Tenant Rights & Legal Help", "Home Help (Cleaning, Lawn Care)", "Medical, Prescription & Treatment Expenses", "Counseling, Emotional & Peer Support", "Caregivers, Children & Family", "Gifts, Recovery & Memorable Experiences", "End-of-Life, Memorial & Bereavement", "National Cancer Organizations & Navigation", "Chicagoland Cancer & Community Resources", "Partners & Donors"];
+const PROG_RES_KINDS = ["Direct resource", "Partnership prospect", "Past partner or donor", "MyBFF program", "Guidance"];
+const PROG_RES_KIND_STYLE = { "Direct resource": "background:#dcfce7;color:#166534", "Partnership prospect": "background:#fef3c7;color:#92400e", "Past partner or donor": "background:#e0e7ff;color:#3730a3", "MyBFF program": "background:#fce7f3;color:#9d174d", "Guidance": "background:#e5e7eb;color:#374151" };
+let _progResCat = "", _progResQuery = "";
+
+function progResCategories() {
+  const extra = [...new Set(PROG_RESOURCES.map(r => r.category))].filter(c => !PROG_RES_CATEGORIES.includes(c));
+  return PROG_RES_CATEGORIES.concat(extra);
+}
+function progResSearchChanged(v) { _progResQuery = v; renderProgResList(); }
+function progSafeUrl(u) { return /^https?:\/\/[^\s"'<>]+$/i.test(String(u || "")) ? String(u) : ""; }
+function progTelHref(phone) { const m = String(phone || "").match(/(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/); return m ? "tel:" + m[0].replace(/[^\d+]/g, "") : (/^\d{3}$/.test(String(phone || "").replace(/\D/g, "")) && String(phone).replace(/\D/g, "").length === 3 ? "tel:" + String(phone).replace(/\D/g, "") : ""); }
+
+function renderProgResources() {
+  const cats = progResCategories();
+  const counts = {}; PROG_RESOURCES.forEach(r => { counts[r.category] = (counts[r.category] || 0) + 1; });
+  const chip = (val, label, n) => `<button class="progChip ${_progResCat === val ? "active" : ""}" data-cat="${esc(val)}" onclick="progPickCat(this.dataset.cat)">${esc(label)} <span style="opacity:.7">(${n})</span></button>`;
+  document.getElementById("progResChips").innerHTML = chip("", "All", PROG_RESOURCES.length) + cats.map(c => chip(c, c, counts[c] || 0)).join("");
+  const s = document.getElementById("progResSearch"); if (s && s.value !== _progResQuery) s.value = _progResQuery;
+  renderProgResList();
+}
+function progPickCat(c) { _progResCat = c; renderProgResources(); }
+
+function progResCard(r) {
+  const row = (label, val) => val ? `<div style="margin:4px 0"><span style="font-weight:600;color:#374151">${label}:</span> <span style="white-space:pre-wrap">${esc(val)}</span></div>` : "";
+  const url = progSafeUrl(r.website), tel = progTelHref(r.phone);
+  const phoneHtml = r.phone ? `<div style="margin:4px 0"><span style="font-weight:600;color:#374151">Phone:</span> ${tel ? `<a href="${esc(tel)}">${esc(r.phone)}</a>` : esc(r.phone)}</div>` : "";
+  const webHtml = r.website ? `<div style="margin:4px 0;word-break:break-all"><span style="font-weight:600;color:#374151">Website:</span> ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(r.website)}</a>` : esc(r.website)}</div>` : "";
+  const quick = [r.phone ? `<span>&#128222; ${tel ? `<a href="${esc(tel)}">${esc(r.phone)}</a>` : esc(r.phone)}</span>` : "", url ? `<span>&#127760; <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Website</a></span>` : ""].filter(Boolean).join(" &nbsp; ");
+  const hasMore = r.service_area || r.who_qualifies || r.cost || r.how_to_apply || r.mybff_use || r.status_note || r.contact_notes || r.source_note || r.last_verified || r.website;
+  return `<div style="border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:10px;background:white">
+    <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:flex-start">
+      <div><strong style="font-size:15px">${esc(r.name)}</strong> <span class="badge" style="${PROG_RES_KIND_STYLE[r.kind] || ""}">${esc(r.kind)}</span></div>
+      <div style="display:flex;gap:6px"><button class="btn btn-outline btn-sm" data-act="editres" data-id="${esc(r.id)}" onclick="progClick(this)">&#9998; Edit</button>${PROG_ME && PROG_ME.canSeeAll ? `<button class="btn btn-outline btn-sm" style="color:#991b1b" data-act="delres" data-id="${esc(r.id)}" onclick="progClick(this)">Delete</button>` : ""}</div>
+    </div>
+    ${r.provides ? `<div style="font-size:13px;margin:6px 0;white-space:pre-wrap">${esc(r.provides)}</div>` : ""}
+    ${quick ? `<div style="font-size:13px;margin:4px 0">${quick}</div>` : ""}
+    ${hasMore ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:13px;color:var(--navy);font-weight:600">Details</summary><div style="font-size:13px;margin-top:6px">
+      ${row("Service area", r.service_area)}${row("Who qualifies", r.who_qualifies)}${row("Cost", r.cost)}${row(r.kind === "Guidance" ? "Details" : "How to apply / refer", r.how_to_apply)}${phoneHtml}${webHtml}${row("Possible MyBFF use", r.mybff_use)}${row("Status / note", r.status_note)}${row("MyBFF contact and experience", r.contact_notes)}${row("Source", r.source_note)}${row("Last verified", r.last_verified)}
+    </div></details>` : ""}
+  </div>`;
+}
+
+function renderProgResList() {
+  const box = document.getElementById("progResList"); if (!box) return;
+  const q = _progResQuery.trim().toLowerCase();
+  let list = PROG_RESOURCES;
+  if (_progResCat) list = list.filter(r => r.category === _progResCat);
+  if (q) list = list.filter(r => [r.name, r.category, r.kind, r.provides, r.service_area, r.who_qualifies, r.cost, r.how_to_apply, r.phone, r.website, r.mybff_use, r.status_note, r.contact_notes].some(v => String(v || "").toLowerCase().includes(q)));
+  if (!PROG_RESOURCES.length) { box.innerHTML = `<div style="font-size:13px;color:var(--gray)">No resources are loaded yet. An Admin needs to run the Resources SQL in Supabase, or you can add the first one with <strong>+ Add resource</strong>.</div>`; return; }
+  const cats = progResCategories().filter(c => (_progResCat ? c === _progResCat : true));
+  let html = "";
+  for (const c of cats) {
+    const items = list.filter(r => r.category === c);
+    if (!items.length && q) continue;
+    html += `<div style="margin:18px 0 8px;display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="font-weight:700;font-size:15px;color:var(--navy)">${esc(c)} <span style="font-weight:400;color:var(--gray);font-size:12px">(${items.length})</span></div><button class="btn btn-outline btn-sm" data-act="addres" data-cat="${esc(c)}" onclick="progClick(this)">+ Add here</button></div>`;
+    html += items.length ? items.map(progResCard).join("") : `<div style="font-size:13px;color:var(--gray);padding:6px 0 4px">No resources added yet. If you know of one, use <strong>+ Add here</strong>.</div>`;
+  }
+  box.innerHTML = html || `<div style="font-size:13px;color:var(--gray)">Nothing matches your search.</div>`;
+}
+
+function progOpenResModal(id, cat) {
+  const r = id ? PROG_RESOURCES.find(x => x.id === id) : null;
+  document.getElementById("progResId").value = id || "";
+  document.getElementById("progResModalTitle").textContent = r ? "Edit resource" : "Add resource";
+  document.getElementById("progResCategory").innerHTML = progResCategories().map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+  document.getElementById("progResKind").innerHTML = PROG_RES_KINDS.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join("");
+  const set = (el, v) => { document.getElementById(el).value = v || ""; };
+  set("progResName", r && r.name); set("progResProvides", r && r.provides); set("progResArea", r && r.service_area); set("progResWho", r && r.who_qualifies);
+  set("progResCost", r && r.cost); set("progResApply", r && r.how_to_apply); set("progResPhone", r && r.phone); set("progResWeb", r && r.website);
+  set("progResUse", r && r.mybff_use); set("progResStatus", r && r.status_note); set("progResContact", r && r.contact_notes); set("progResVerified", r && r.last_verified);
+  document.getElementById("progResCategory").value = (r && r.category) || cat || _progResCat || PROG_RES_CATEGORIES[0];
+  document.getElementById("progResKind").value = (r && r.kind) || "Direct resource";
+  openModal("progResModal");
+}
+async function progSaveRes() {
+  const id = document.getElementById("progResId").value;
+  const v = el => document.getElementById(el).value.trim();
+  const body = { name: v("progResName"), category: document.getElementById("progResCategory").value, kind: document.getElementById("progResKind").value,
+    provides: v("progResProvides"), service_area: v("progResArea"), who_qualifies: v("progResWho"), cost: v("progResCost"), how_to_apply: v("progResApply"),
+    phone: v("progResPhone"), website: v("progResWeb"), mybff_use: v("progResUse"), status_note: v("progResStatus"), contact_notes: v("progResContact"), last_verified: v("progResVerified") };
+  if (!body.name) { showToast("Give the resource a name.", "error"); return; }
+  const btn = document.getElementById("progResSaveBtn"); btn.disabled = true;
+  try {
+    if (id) await sbUpdate("MyBFFProgResources", id, body, "id"); else await sbInsert("MyBFFProgResources", body);
+    closeModal("progResModal"); await loadProgramsData(); renderPrograms();
+    showToast(id ? "Resource updated." : "Resource added.", "success");
+  } catch (e) { logFail("Saving the resource", e, true); }
+  finally { btn.disabled = false; }
+}
+
+// ── AI Friend Resource Guide ────────────────────────────────
+let PROG_GUIDE_MSGS = [], PROG_GUIDE_BUSY = false;
+
+// Small, safe formatter for the guide's answers: escapes everything first, then adds bold, lists, paragraphs and links.
+function progMd(text) {
+  const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/(^|[\s(])(https?:\/\/[^\s<)]+[^\s<).,;:!?])/g, (m, a, u) => `${a}<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+  const out = []; let list = null, para = [];
+  const flushPara = () => { if (para.length) { out.push("<p>" + para.join("<br>") + "</p>"); para = []; } };
+  const flushList = () => { if (list) { out.push(`<${list.t}>` + list.items.map(i => `<li>${i}</li>`).join("") + `</${list.t}>`); list = null; } };
+  for (const raw of String(text || "").split("\n")) {
+    const line = raw.trimEnd();
+    let m;
+    if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) { flushPara(); if (!list || list.t !== "ul") { flushList(); list = { t: "ul", items: [] }; } list.items.push(inline(m[1])); }
+    else if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { flushPara(); if (!list || list.t !== "ol") { flushList(); list = { t: "ol", items: [] }; } list.items.push(inline(m[1])); }
+    else if (!line.trim()) { flushPara(); flushList(); }
+    else { flushList(); const h = line.match(/^#{1,4}\s+(.*)$/); para.push(h ? "<strong>" + inline(h[1]) + "</strong>" : inline(line)); }
+  }
+  flushPara(); flushList();
+  return out.join("");
+}
+
+function renderProgGuide() {
+  const box = document.getElementById("progGuideBox"); if (!box) return;
+  const frame = inner => `<div class="card" style="margin-bottom:20px;border-top:4px solid #7c3aed">
+    <div style="font-weight:700;font-size:16px;margin-bottom:2px">&#129302; Friend Resource Guide (AI)</div>
+    <div style="font-size:12px;color:var(--gray);margin-bottom:10px">Tell me about a Friend and what you'd like to do. I'll ask a few questions, learn your goals, and suggest ways MyBFF can help, using this directory and our usual $500-per-Friend limit before board approval.</div>
+    ${inner}</div>`;
+  const warn = `<div style="font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:6px 10px;margin-bottom:10px">&#128274; First name and last initial only. Please don't type last names, addresses, phone numbers or insurance details. The AI can make mistakes, so confirm anything before promising it to a Friend.</div>`;
+  if (!PROG_GUIDE_MSGS.length) {
+    const friends = progVisibleFriends().filter(f => f.status === "Active").sort((a, b) => progLabel(a).localeCompare(progLabel(b), undefined, { sensitivity: "base" }));
+    box.innerHTML = frame(`${warn}
+      <div class="form-group"><label class="form-label">Which Friend is this about? <span style="color:var(--gray);font-weight:400">(optional)</span></label>
+        <select class="form-select" id="progGuideFriend" onchange="progGuideFriendChanged()"><option value="">Not about one of my listed Friends</option>${friends.map(f => `<option value="${esc(f.id)}">${esc(progLabel(f))}${f.deceased ? " (deceased)" : ""}</option>`).join("")}</select>
+        <label id="progGuideNotesRow" style="display:none;margin-top:6px;font-size:12px;gap:6px;align-items:center"><input type="checkbox" id="progGuideNotes" checked> Include the notes saved on this Friend</label>
+      </div>
+      <div class="form-group"><label class="form-label">What's going on, and what would you like to do?</label>
+        <textarea class="form-input form-textarea" id="progGuideStart" rows="4" maxlength="3000" placeholder="For example: Mary S. starts chemo next week. She loves gardening and has two young kids. I'd like to send something personal but I'm not sure what fits our budget."></textarea></div>
+      <button class="btn btn-gold btn-sm" id="progGuideStartBtn" onclick="progGuideStart()">Start</button>`);
+    return;
+  }
+  box.innerHTML = frame(`${warn}
+    <div id="progGuideLog" style="max-height:520px;overflow-y:auto;padding:4px 2px">${PROG_GUIDE_MSGS.map(m => m.role === "user" ? `<div class="progMsg user">${esc(m.shown || m.content)}</div>` : `<div class="progMsg ai">${progMd(m.content)}</div>`).join("")}${PROG_GUIDE_BUSY ? `<div class="progMsg ai" style="color:var(--gray)">Thinking&hellip;</div>` : ""}</div>
+    <div style="display:flex;gap:8px;align-items:flex-end;margin-top:10px;flex-wrap:wrap">
+      <textarea class="form-input form-textarea" id="progGuideInput" rows="2" maxlength="3000" placeholder="Type your answer…" style="flex:1;min-width:220px" ${PROG_GUIDE_BUSY ? "disabled" : ""} onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();progGuideSend()}"></textarea>
+      <button class="btn btn-gold btn-sm" id="progGuideSendBtn" onclick="progGuideSend()" ${PROG_GUIDE_BUSY ? "disabled" : ""}>Send</button>
+      <button class="btn btn-outline btn-sm" onclick="progGuideReset()">New conversation</button>
+    </div>`);
+  const log = document.getElementById("progGuideLog"); if (log) log.scrollTop = log.scrollHeight;
+}
+function progGuideFriendChanged() {
+  const f = PROG_FRIENDS.find(x => x.id === document.getElementById("progGuideFriend").value);
+  document.getElementById("progGuideNotesRow").style.display = f && f.notes ? "flex" : "none";
+}
+function progGuideReset() {
+  if (PROG_GUIDE_MSGS.length > 2 && !confirm("Start a new conversation? This one will be cleared.")) return;
+  PROG_GUIDE_MSGS = []; PROG_GUIDE_BUSY = false; renderProgGuide();
+}
+async function progGuideStart() {
+  const typed = document.getElementById("progGuideStart").value.trim();
+  const f = PROG_FRIENDS.find(x => x.id === document.getElementById("progGuideFriend").value);
+  if (!typed && !f) { showToast("Tell me a little about the Friend and what you'd like to do.", "error"); return; }
+  const parts = [];
+  if (f) {
+    parts.push(`Friend: ${progLabel(f)}${f.deceased ? " (has passed away)" : ""}`);
+    const incl = document.getElementById("progGuideNotes");
+    if (f.notes && incl && incl.checked) parts.push(`Notes saved in the Hub: ${f.notes}`);
+  }
+  if (typed) parts.push(typed);
+  const content = parts.join("\n\n");
+  PROG_GUIDE_MSGS = [{ role: "user", content, shown: typed || (f ? `Help me with ${progLabel(f)}.` : "") }];
+  await progGuideAsk();
+}
+async function progGuideSend() {
+  if (PROG_GUIDE_BUSY) return;
+  const el = document.getElementById("progGuideInput"); const t = el ? el.value.trim() : "";
+  if (!t) return;
+  PROG_GUIDE_MSGS.push({ role: "user", content: t });
+  await progGuideAsk();
+}
+async function progGuideAsk() {
+  PROG_GUIDE_BUSY = true; renderProgGuide();
+  const sent = PROG_GUIDE_MSGS.length;
+  try {
+    const r = await progAction("guide_chat", { messages: PROG_GUIDE_MSGS.map(m => ({ role: m.role, content: m.content })) });
+    if (PROG_GUIDE_MSGS.length === sent) PROG_GUIDE_MSGS.push({ role: "assistant", content: r.reply });
+  } catch (e) {
+    showToast(e.message || "The guide could not answer. Please try again.", "error");
+    if (PROG_GUIDE_MSGS.length === sent && PROG_GUIDE_MSGS[sent - 1].role === "user" && sent === 1) PROG_GUIDE_MSGS = [];   // first message failed: back to the start form
+    else if (PROG_GUIDE_MSGS.length === sent) { const last = PROG_GUIDE_MSGS.pop(); PROG_GUIDE_RETRY = last.content; }
+  } finally {
+    PROG_GUIDE_BUSY = false; renderProgGuide();
+    if (PROG_GUIDE_RETRY) { const el = document.getElementById("progGuideInput"); if (el) el.value = PROG_GUIDE_RETRY; PROG_GUIDE_RETRY = ""; }
+  }
+}
+let PROG_GUIDE_RETRY = "";
+
 // One handler for every button on the page (names and ids come from data-* attributes, never from inline code)
 // ── Phone notifications (web push) ──────────────────────────
 function progPushSupported() { return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window; }
@@ -6522,6 +6785,13 @@ async function progClick(el) {
       if (!confirm("Delete this date?")) return;
       await sbDelete("MyBFFProgDates", id, "id");
       PROG_DATES = PROG_DATES.filter(x => x.id !== id); updateProgBadge(); renderPrograms();
+    } else if (act === "editres") progOpenResModal(id, "");
+    else if (act === "addres") progOpenResModal("", el.dataset.cat || "");
+    else if (act === "delres") {
+      const r = PROG_RESOURCES.find(x => x.id === id);
+      if (!r || !confirm(`Delete "${r.name}" from the directory? This cannot be undone.`)) return;
+      await sbDelete("MyBFFProgResources", id, "id");
+      PROG_RESOURCES = PROG_RESOURCES.filter(x => x.id !== id); renderPrograms();
     } else if (act === "editfriend") progOpenFriendModal(id);
     else if (act === "addrel") progOpenRelModal(id);
     else if (act === "delrel") {
