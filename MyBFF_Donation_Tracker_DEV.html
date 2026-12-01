@@ -1838,6 +1838,7 @@ if ('serviceWorker' in navigator) {
       <div class="form-group"><label class="form-label">Name <span class="req">*</span></label><input type="text" class="form-input" id="progResName" maxlength="150" autocomplete="off"></div>
       <div class="form-group"><label class="form-label">Category <span class="req">*</span></label><select class="form-select" id="progResCategory"></select></div>
       <div class="form-group"><label class="form-label">Kind <span class="req">*</span></label><select class="form-select" id="progResKind"></select></div>
+      <div class="form-group"><label class="form-label">Short description <span style="font-weight:400;color:var(--gray)">(one line, up to 160 characters)</span></label><input type="text" class="form-input" id="progResShort" maxlength="160" placeholder="e.g. Free wigs for women with cancer hair loss"><div style="font-size:12px;color:var(--gray);margin-top:2px">The AI guide reads only this line first to decide whether the resource fits, then opens the rest. Use plain words a Friend's situation would match.</div></div>
       <div class="form-group"><label class="form-label">What it may provide</label><textarea class="form-input form-textarea" id="progResProvides" rows="3" maxlength="2500"></textarea></div>
       <div class="form-group"><label class="form-label">Service area</label><input type="text" class="form-input" id="progResArea" maxlength="2500"></div>
       <div class="form-group"><label class="form-label">Who qualifies</label><textarea class="form-input form-textarea" id="progResWho" rows="2" maxlength="2500"></textarea></div>
@@ -2973,7 +2974,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.34-DEV · Dec 1 2026";
+const BUILD_VERSION = "v6.35-DEV · Dec 1 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -6680,7 +6681,7 @@ function progOpenResModal(id, cat) {
   document.getElementById("progResCategory").innerHTML = progResCategories().map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
   document.getElementById("progResKind").innerHTML = PROG_RES_KINDS.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join("");
   const set = (el, v) => { document.getElementById(el).value = v || ""; };
-  set("progResName", r && r.name); set("progResProvides", r && r.provides); set("progResArea", r && r.service_area); set("progResWho", r && r.who_qualifies);
+  set("progResName", r && r.name); set("progResShort", r && r.short_desc); set("progResProvides", r && r.provides); set("progResArea", r && r.service_area); set("progResWho", r && r.who_qualifies);
   set("progResCost", r && r.cost); set("progResApply", r && r.how_to_apply); set("progResPhone", r && r.phone); set("progResWeb", r && r.website);
   set("progResUse", r && r.mybff_use); set("progResStatus", r && r.status_note); set("progResContact", r && r.contact_notes); set("progResVerified", r && r.last_verified);
   document.getElementById("progResCategory").value = (r && r.category) || cat || _progResCat || PROG_RES_CATEGORIES[0];
@@ -6693,6 +6694,8 @@ async function progSaveRes() {
   const body = { name: v("progResName"), category: document.getElementById("progResCategory").value, kind: document.getElementById("progResKind").value,
     provides: v("progResProvides"), service_area: v("progResArea"), who_qualifies: v("progResWho"), cost: v("progResCost"), how_to_apply: v("progResApply"),
     phone: v("progResPhone"), website: v("progResWeb"), mybff_use: v("progResUse"), status_note: v("progResStatus"), contact_notes: v("progResContact"), last_verified: v("progResVerified") };
+  const existing = id ? PROG_RESOURCES.find(x => x.id === id) : null;
+  if (v("progResShort") || (existing && "short_desc" in existing)) body.short_desc = v("progResShort");   // only sent once the column exists (MyBFF_Descriptors_SQL.sql)
   if (!body.name) { showToast("Give the resource a name.", "error"); return; }
   const btn = document.getElementById("progResSaveBtn"); btn.disabled = true;
   try {
@@ -6833,12 +6836,13 @@ async function progPushRender() {
     if (devOn) devHtml = `<div style="margin-top:6px"><button class="btn btn-outline btn-sm" data-act="pushtest" onclick="progClick(this)">Send me a test</button></div>`;
   }
   const emailOn = mem.notify_email_on !== false;
+  const emailDays = Number.isInteger(mem.notify_email_days) && mem.notify_email_days >= 1 && mem.notify_email_days <= 7 ? mem.notify_email_days : 1;
   const nothing = !emailOn && !devOn;
   box.innerHTML = `<div class="card" style="margin-bottom:20px;border-top:4px solid #2563eb">
     <div style="font-weight:700;font-size:16px;margin-bottom:2px">&#128276; How do you want to be reminded?</div>
     <div style="font-size:12px;color:var(--gray);margin-bottom:6px">Pick any or all. This only affects you.</div>
     ${row(`<label style="display:flex;gap:8px;align-items:flex-start;font-size:14px"><input type="checkbox" checked disabled style="margin-top:3px"> <span><strong>In the Hub</strong> <span style="color:var(--gray);font-size:12px">&mdash; the Due Soon list above (always on)</span></span></label>`)}
-    ${row(`<label style="display:flex;gap:8px;align-items:flex-start;font-size:14px"><input type="checkbox" data-act="prefemail" onclick="progClick(this)" ${emailOn ? "checked" : ""} ${mem.notify_email ? "" : "disabled"} style="margin-top:3px"> <span><strong>Email</strong> <span style="color:var(--gray);font-size:12px">&mdash; one morning email of upcoming dates, plus new-Friend offers${mem.notify_email ? " to " + esc(mem.notify_email) : ""}</span></span></label>${mem.notify_email ? "" : `<div style="font-size:12px;color:#92400e;margin-top:4px">No email address is saved for you yet. Ask an Admin to add one.</div>`}`)}
+    ${row(`<label style="display:flex;gap:8px;align-items:flex-start;font-size:14px"><input type="checkbox" data-act="prefemail" onclick="progClick(this)" ${emailOn ? "checked" : ""} ${mem.notify_email ? "" : "disabled"} style="margin-top:3px"> <span><strong>Email</strong> <span style="color:var(--gray);font-size:12px">&mdash; one morning email of upcoming dates, plus new-Friend offers${mem.notify_email ? " to " + esc(mem.notify_email) : ""}</span></span></label>${mem.notify_email && emailOn ? `<div style="margin:8px 0 0 26px;font-size:13px"><label for="progEmailDays" style="font-weight:600">How often should date reminders come by email?</label><br><select id="progEmailDays" class="form-select" data-act="prefdays" onchange="progClick(this)" style="margin-top:4px;max-width:260px">${[1, 2, 3, 4, 5, 6, 7].map(n => `<option value="${n}" ${n === emailDays ? "selected" : ""}>${n === 1 ? "Every day" : n === 7 ? "Every 7 days (weekly, the longest)" : "Every " + n + " days"}</option>`).join("")}</select><div style="font-size:12px;color:var(--gray);margin-top:4px">${emailDays === 1 ? "You get an email on each morning something is due." : "Reminders are saved up and sent together, so none are missed."} New-Friend offers still email right away${devOn ? ", and phone notifications still come each day" : ""}.</div></div>` : ""}${mem.notify_email ? "" : `<div style="font-size:12px;color:#92400e;margin-top:4px">No email address is saved for you yet. Ask an Admin to add one.</div>`}`)}
     ${row(`<label style="display:flex;gap:8px;align-items:flex-start;font-size:14px"><input type="checkbox" data-act="pushtoggle" onclick="progClick(this)" ${devOn ? "checked" : ""} ${devBox} style="margin-top:3px"> <span><strong>${isPhone ? "Notifications on this phone" : "Notifications on this computer"}</strong> <span style="color:var(--gray);font-size:12px">&mdash; a short alert on this device${isPhone ? "" : " (optional)"}. Turn on separately for each device you use.</span></span></label>${devHtml}`)}
     ${nothing ? `<div style="font-size:12px;color:#92400e;margin-top:8px">&#9888; With email and notifications both off, you'll only see new-Friend offers and reminders when you open the Hub.</div>` : ""}
   </div>`;
@@ -6920,6 +6924,13 @@ async function progClick(el) {
         await progAction("prefs_save", { email: want });
         if (PROG_ME && PROG_ME.member) PROG_ME.member.notify_email_on = want;
         showToast(want ? "Email reminders are on." : "Email reminders are off.", "success");
+      } finally { await progPushRender(); }
+    } else if (act === "prefdays") {
+      const n = Number(el.value); el.disabled = true;
+      try {
+        await progAction("prefs_save", { email_days: n });
+        if (PROG_ME && PROG_ME.member) PROG_ME.member.notify_email_days = n;
+        showToast(n === 1 ? "Reminder emails will come every day." : `Reminder emails will come every ${n} days.`, "success");
       } finally { await progPushRender(); }
     } else if (act === "pushtoggle") {
       const want = el.checked; el.disabled = true;
