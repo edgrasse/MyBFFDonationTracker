@@ -2974,7 +2974,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.35-DEV · Dec 1 2026";
+const BUILD_VERSION = "v6.37-DEV · Dec 2 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -6347,6 +6347,35 @@ function renderProgDue() {
     </div></div>`).join("");
 }
 
+// ── Assignment history for a Friend: who it was offered to, who declined, when ──
+function progFmtWhen(iso) {
+  const d = new Date(iso); if (!iso || isNaN(d)) return "";
+  return d.toLocaleString("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+function progOfferEvents(friendId) {
+  const rows = PROG_OFFERS.filter(o => o.friend_id === friendId).sort((a, b) => String(a.offered_at).localeCompare(String(b.offered_at)));
+  const ev = []; let lastDecliner = null;
+  rows.forEach((o, i) => {
+    const who = progName(o.offered_to) || o.offered_to, by = o.offered_by ? progName(o.offered_by) || o.offered_by : "";
+    const direct = o.status === "Accepted" && o.responded_at && String(o.responded_at) === String(o.offered_at);   // chair/admin assigned directly
+    if (direct) { ev.push({ at: o.offered_at, icon: "👉", tone: "#075985", text: `Assigned directly to <strong>${esc(who)}</strong>${by ? ` by ${esc(by)}` : ""}` }); return; }
+    ev.push({ at: o.offered_at, icon: "✉️", tone: "#374151", text: `Offered to <strong>${esc(who)}</strong>${lastDecliner ? ` (passed on after ${esc(lastDecliner)} declined)` : i === 0 && by ? ` (entered by ${esc(by)})` : ""}` });
+    lastDecliner = null;
+    if (o.status === "Accepted") ev.push({ at: o.responded_at, icon: "✅", tone: "#166534", text: `<strong>${esc(who)}</strong> accepted` });
+    else if (o.status === "Rejected") { ev.push({ at: o.responded_at, icon: "🚫", tone: "#991b1b", text: `<strong>${esc(who)}</strong> declined` }); lastDecliner = who; }
+    else if (o.status === "Cancelled") ev.push({ at: o.responded_at, icon: "↩️", tone: "#6b7280", text: `Offer to ${esc(who)} cancelled (reassigned)` });
+    else ev.push({ at: null, icon: "⏳", tone: "#92400e", text: `Waiting for <strong>${esc(who)}</strong> to answer` });
+  });
+  return ev;
+}
+function progOfferHistoryHtml(friendId, open) {
+  const ev = progOfferEvents(friendId); if (!ev.length) return "";
+  const declined = ev.filter(e => e.icon === "🚫").length;
+  const summary = `Assignment history (${ev.filter(e => e.icon === "✉️" || e.icon === "👉").length} offer${ev.filter(e => e.icon === "✉️" || e.icon === "👉").length === 1 ? "" : "s"}${declined ? `, ${declined} declined` : ""})`;
+  return `<details${open ? " open" : ""} style="margin-top:8px;font-size:12px"><summary style="cursor:pointer;color:#4338ca;font-weight:600">&#128337; ${summary}</summary>
+    <div style="margin:6px 0 0 4px;border-left:3px solid #e0e7ff;padding-left:10px">${ev.map(e => `<div style="padding:2px 0;color:${e.tone}"><span style="color:var(--gray);display:inline-block;min-width:110px">${e.at ? esc(progFmtWhen(e.at)) : "now"}</span> ${e.icon} ${e.text}</div>`).join("")}</div></details>`;
+}
+
 // Chair / Admin / people who can enter Friends: what is waiting for an answer
 function renderProgAssign() {
   const box = document.getElementById("progAssignBox");
@@ -6361,9 +6390,9 @@ function renderProgAssign() {
     <div style="font-weight:700;font-size:16px;margin-bottom:4px">&#128203; Waiting for assignment</div>
     <div style="font-size:12px;color:var(--gray);margin-bottom:12px">Nothing is skipped automatically. Chase these until each Friend has an owner.</div>
     ${stuck.map(f => `<div style="padding:10px 0;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-      <div><strong>${esc(progLabel(f))}</strong> <span class="badge" style="background:#fee2e2;color:#991b1b">Everyone passed &mdash; assign directly</span></div><div>${assignCtl(f.id)}</div></div>`).join("")}
+      <div><strong>${esc(progLabel(f))}</strong> <span class="badge" style="background:#fee2e2;color:#991b1b">Everyone passed &mdash; assign directly</span>${progOfferHistoryHtml(f.id, true)}</div><div>${assignCtl(f.id)}</div></div>`).join("")}
     ${pend.map(o => `<div style="padding:10px 0;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-      <div><strong>${esc(o.friend_label || "Friend")}</strong> <span style="font-size:12px;color:var(--gray)">offered to ${esc(progName(o.offered_to))} on ${esc(String(o.offered_at || "").slice(0, 10))}</span></div><div>${assignCtl(o.friend_id)}</div></div>`).join("")}
+      <div><strong>${esc(o.friend_label || "Friend")}</strong> <span style="font-size:12px;color:var(--gray)">offered to ${esc(progName(o.offered_to))} ${esc(progFmtWhen(o.offered_at))}</span>${progOfferHistoryHtml(o.friend_id, true)}</div><div>${assignCtl(o.friend_id)}</div></div>`).join("")}
   </div>`;
 }
 
@@ -6439,6 +6468,7 @@ function renderProgFriends() {
         </div>
       </div>
       ${f.notes ? `<div style="font-size:13px;color:#374151;margin:6px 0;white-space:pre-wrap">${esc(f.notes)}</div>` : ""}
+      ${PROG_ME.canAssign ? progOfferHistoryHtml(f.id, false) : ""}
       ${links.length ? `<div style="font-size:12px;margin:6px 0;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span style="color:var(--gray)">&#128106; Related:</span>${links.map(l => { const o = PROG_FRIENDS.find(x => x.id === l.otherId); return `<span style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:12px;padding:2px 8px">${esc(l.text)}: <strong>${esc(o ? progLabel(o) : "Friend")}</strong>${o && o.deceased ? " (deceased)" : ""} <a href="#" style="margin-left:4px;color:#991b1b" title="Remove this link" data-act="delrel" data-id="${esc(l.rel.id)}" onclick="progClick(this);return false">&#10005;</a></span>`; }).join("")}</div>` : ""}
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">
         ${dates.length ? dates.map(d => `<span style="font-size:12px;${d.review_note ? "background:#fee2e2;border:1px solid #dc2626;color:#991b1b" : "background:#f9fafb;border:1px solid var(--border)"};border-radius:6px;padding:4px 8px"${d.review_note ? ` title="${esc(d.review_note)}"` : ""}>
@@ -6482,6 +6512,13 @@ function renderProgCommittee() {
   const box = document.getElementById("progCommitteeBox");
   if (!PROG_ME.canSeeAll) { box.innerHTML = ""; return; }
   const pointer = PROG_STATE && PROG_STATE.pointer_username;
+  // The next new Friend goes to the first person from here who has no unanswered offer (so Friends entered together go to different people)
+  const openOffers = new Set((PROG_OFFERS || []).filter(o => o.status === "Pending").map(o => o.offered_to));
+  const nextUp = (() => {
+    const n = PROG_MEMBERS.length, from = Math.max(0, PROG_MEMBERS.findIndex(m => m.username === pointer));
+    for (let i = 0; i < n; i++) { const m = PROG_MEMBERS[(from + i) % n]; if (m.active && !openOffers.has(m.username)) return m.username; }
+    return pointer;
+  })();
   box.innerHTML = `<div class="card" style="margin-bottom:20px">
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
       <div style="font-weight:700;font-size:16px">&#128101; Committee &amp; Rotation</div>
@@ -6490,13 +6527,14 @@ function renderProgCommittee() {
         ${PROG_ME.isAdmin ? `<button class="btn btn-gold btn-sm" data-act="addmember" onclick="progClick(this)">+ Add member</button>` : ""}
       </div>
     </div>
-    <div style="font-size:12px;color:var(--gray);margin-bottom:10px">New Friends are offered in this order. A member who declines keeps their place for the next Friend.</div>
+    <div style="font-size:12px;color:var(--gray);margin-bottom:10px">New Friends are offered in this order. A member who declines keeps their place for the next Friend. If several Friends are entered at once, each goes to a different person: anyone who already has an unanswered offer is skipped.</div>
     ${PROG_MEMBERS.length ? PROG_MEMBERS.map((m, i) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--border)">
       <div>${i + 1}. <strong>${esc(progName(m.username))}</strong>
         ${m.is_chair ? `<span class="badge" style="background:#ede9fe;color:#5b21b6">Chair</span>` : ""}
         ${m.can_assign && !m.is_chair ? `<span class="badge" style="background:#e0f2fe;color:#075985">Enters Friends</span>` : ""}
         ${!m.active ? `<span class="badge" style="background:#f3f4f6;color:#6b7280">Not in rotation</span>` : ""}
-        ${m.username === pointer && m.active ? `<span class="badge" style="background:#dcfce7;color:#166534">Next in line</span>` : ""}
+        ${m.username === nextUp && m.active ? `<span class="badge" style="background:#dcfce7;color:#166534">Next in line</span>` : ""}
+        ${openOffers.has(m.username) ? `<span class="badge" style="background:#fef3c7;color:#92400e">Has an open offer</span>` : ""}
         ${m.notify_email ? `<span style="font-size:12px;color:var(--gray)"> &middot; ${esc(m.notify_email)}</span>` : `<span class="badge" style="background:#fee2e2;color:#991b1b">No email</span>`}</div>
       ${PROG_ME.isAdmin ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${m.notify_email ? `<button class="btn btn-outline btn-sm" data-act="testemail" data-id="${esc(m.username)}" onclick="progClick(this)">Send test email</button>` : ""}<button class="btn btn-outline btn-sm" data-act="editmember" data-id="${esc(m.username)}" onclick="progClick(this)">Edit</button>
         <button class="btn btn-outline btn-sm" style="color:#991b1b" data-act="rmmember" data-id="${esc(m.username)}" onclick="progClick(this)">Remove</button></div>` : ""}
