@@ -2974,7 +2974,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.37-DEV · Dec 2 2026";
+const BUILD_VERSION = "v6.39-DEV · Dec 4 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -6358,12 +6358,24 @@ function progOfferEvents(friendId) {
   rows.forEach((o, i) => {
     const who = progName(o.offered_to) || o.offered_to, by = o.offered_by ? progName(o.offered_by) || o.offered_by : "";
     const direct = o.status === "Accepted" && o.responded_at && String(o.responded_at) === String(o.offered_at);   // chair/admin assigned directly
+    if (o.status === "Cancelled" && o.responded_at && String(o.responded_at) === String(o.offered_at)) {   // marker row written by "Undo assignment"
+      ev.push({ at: o.offered_at, icon: "⏪", tone: "#92400e", text: `<strong>${esc(by || "An admin")}</strong> undid the assignment to <strong>${esc(who)}</strong> &mdash; sent back to the rotation` }); return;
+    }
     if (direct) { ev.push({ at: o.offered_at, icon: "👉", tone: "#075985", text: `Assigned directly to <strong>${esc(who)}</strong>${by ? ` by ${esc(by)}` : ""}` }); return; }
     ev.push({ at: o.offered_at, icon: "✉️", tone: "#374151", text: `Offered to <strong>${esc(who)}</strong>${lastDecliner ? ` (passed on after ${esc(lastDecliner)} declined)` : i === 0 && by ? ` (entered by ${esc(by)})` : ""}` });
     lastDecliner = null;
     if (o.status === "Accepted") ev.push({ at: o.responded_at, icon: "✅", tone: "#166534", text: `<strong>${esc(who)}</strong> accepted` });
     else if (o.status === "Rejected") { ev.push({ at: o.responded_at, icon: "🚫", tone: "#991b1b", text: `<strong>${esc(who)}</strong> declined` }); lastDecliner = who; }
-    else if (o.status === "Cancelled") ev.push({ at: o.responded_at, icon: "↩️", tone: "#6b7280", text: `Offer to ${esc(who)} cancelled (reassigned)` });
+    else if (o.status === "Cancelled") {
+      const same = r => r !== o && r.responded_at && String(r.offered_at) === String(r.responded_at) && String(r.offered_at) === String(o.responded_at);
+      if (String(o.responded_at) === String(o.offered_at)) {   // the marker row written by "Undo assignment"
+        ev.push({ at: o.offered_at, icon: "⏪", tone: "#92400e", text: `<strong>${esc(by || "An admin")}</strong> undid the assignment to <strong>${esc(who)}</strong> &mdash; sent back to the rotation` });
+      } else {
+        const undo = rows.find(r => same(r) && r.status === "Cancelled"), dr = rows.find(r => same(r) && r.status === "Accepted");
+        const cb = (dr || undo) && (dr || undo).offered_by ? (progName((dr || undo).offered_by) || (dr || undo).offered_by) : "";
+        ev.push({ at: o.responded_at, icon: "↩️", tone: "#6b7280", text: `Offer to ${esc(who)} cancelled &mdash; ${undo ? `sent back to the rotation by <strong>${esc(cb)}</strong>` : cb ? `Friend assigned directly by <strong>${esc(cb)}</strong>` : "Friend assigned directly (who is not recorded &mdash; made before tracking began)"}` });
+      }
+    }
     else ev.push({ at: null, icon: "⏳", tone: "#92400e", text: `Waiting for <strong>${esc(who)}</strong> to answer` });
   });
   return ev;
@@ -6464,6 +6476,7 @@ function renderProgFriends() {
           <button class="btn btn-outline btn-sm" data-act="adddate" data-id="${esc(f.id)}" onclick="progClick(this)">+ Date</button>
           <button class="btn btn-outline btn-sm" data-act="addrel" data-id="${esc(f.id)}" onclick="progClick(this)">+ Related</button>
           <button class="btn btn-outline btn-sm" data-act="editfriend" data-id="${esc(f.id)}" onclick="progClick(this)">&#9998; Edit</button>
+          ${PROG_ME.canSeeAll && f.owner_username && f.status !== "Inactive" ? `<button class="btn btn-outline btn-sm" style="color:#92400e" title="Take this Friend off ${esc(progName(f.owner_username) || "their")} list and offer it to the next person in the rotation" data-act="unassign" data-id="${esc(f.id)}" onclick="progClick(this)">&#8617; Undo assignment</button>` : ""}
           ${PROG_ME.canSeeAll ? `<button class="btn btn-outline btn-sm" style="color:#991b1b" data-act="delfriend" data-id="${esc(f.id)}" onclick="progClick(this)">Delete</button>` : ""}
         </div>
       </div>
@@ -6927,6 +6940,12 @@ async function progClick(el) {
       if (!sel || !sel.value) { showToast("Choose who to assign this Friend to.", "error"); return; }
       await progAction("friend_assign", { friend_id: id, username: sel.value });
       showToast("Assigned.", "success"); await loadProgramsData(); renderPrograms();
+    } else if (act === "unassign") {
+      const f = PROG_FRIENDS.find(x => x.id === id); if (!f) return;
+      if (!confirm(`Undo the assignment of ${progLabel(f)} to ${progName(f.owner_username) || f.owner_username}?\n\nThe Friend comes off their list and is offered to the next person in the rotation, who must accept it.`)) return;
+      el.disabled = true;
+      const r = await progAction("friend_unassign", { friend_id: id });
+      showToast(`Sent back. Now offered to ${progName(r.offeredTo) || "the next member"}.`, "success"); await loadProgramsData(); renderPrograms();
     } else if (act === "adddate") progOpenDateModal(id, "");
     else if (act === "editdate") { const d = PROG_DATES.find(x => x.id === id); if (d) progOpenDateModal(d.friend_id, id); }
     else if (act === "deldate") {
