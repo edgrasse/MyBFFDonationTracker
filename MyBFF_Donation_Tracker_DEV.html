@@ -2974,7 +2974,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.39-DEV · Dec 4 2026";
+const BUILD_VERSION = "v6.40-DEV · Dec 4 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -6352,6 +6352,8 @@ function progFmtWhen(iso) {
   const d = new Date(iso); if (!iso || isNaN(d)) return "";
   return d.toLocaleString("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
+// True only for Friends that came in through a Hub referral (a real offer exists); imported Friends and bare direct-assignment rows do not count
+function progIsHubReferral(friendId) { return PROG_OFFERS.some(o => o.friend_id === friendId && String(o.responded_at) !== String(o.offered_at)); }
 function progOfferEvents(friendId) {
   const rows = PROG_OFFERS.filter(o => o.friend_id === friendId).sort((a, b) => String(a.offered_at).localeCompare(String(b.offered_at)));
   const ev = []; let lastDecliner = null;
@@ -6476,7 +6478,7 @@ function renderProgFriends() {
           <button class="btn btn-outline btn-sm" data-act="adddate" data-id="${esc(f.id)}" onclick="progClick(this)">+ Date</button>
           <button class="btn btn-outline btn-sm" data-act="addrel" data-id="${esc(f.id)}" onclick="progClick(this)">+ Related</button>
           <button class="btn btn-outline btn-sm" data-act="editfriend" data-id="${esc(f.id)}" onclick="progClick(this)">&#9998; Edit</button>
-          ${PROG_ME.canSeeAll && f.owner_username && f.status !== "Inactive" ? `<button class="btn btn-outline btn-sm" style="color:#92400e" title="Take this Friend off ${esc(progName(f.owner_username) || "their")} list and offer it to the next person in the rotation" data-act="unassign" data-id="${esc(f.id)}" onclick="progClick(this)">&#8617; Undo assignment</button>` : ""}
+          ${PROG_ME.canSeeAll && f.owner_username && f.status !== "Inactive" && progIsHubReferral(f.id) ? `<button class="btn btn-outline btn-sm" style="color:#92400e" title="Take this Friend off ${esc(progName(f.owner_username) || "their")} list and offer it to the next person in the rotation" data-act="unassign" data-id="${esc(f.id)}" onclick="progClick(this)">&#8617; Undo assignment</button>` : ""}
           ${PROG_ME.canSeeAll ? `<button class="btn btn-outline btn-sm" style="color:#991b1b" data-act="delfriend" data-id="${esc(f.id)}" onclick="progClick(this)">Delete</button>` : ""}
         </div>
       </div>
