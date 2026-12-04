@@ -1,4 +1,4 @@
-const CACHE_VERSION = "mybff-v6.40-DEV-Dec4-2026";
+const CACHE_VERSION = "mybff-v6.41-DEV-Dec4-2026";
 const CACHE_NAME = `mybff-cache-${CACHE_VERSION}`;
 
 self.addEventListener('install', event => {
@@ -18,8 +18,8 @@ self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET') return;
   if (url.origin !== location.origin) return;
-  // Network first for HTML, cache first for everything else
-  if (event.request.destination === 'document') {
+  // Network first for HTML and the app manifest (so changes to the start page are picked up), cache first for everything else
+  if (event.request.destination === 'document' || event.request.destination === 'manifest' || url.pathname.endsWith('.webmanifest')) {
     event.respondWith(
       fetch(event.request).then(r => {
         const clone = r.clone();
