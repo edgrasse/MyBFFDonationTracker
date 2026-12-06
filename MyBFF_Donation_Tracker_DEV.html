@@ -1499,7 +1499,7 @@ if ('serviceWorker' in navigator) {
 
     <!-- POST REGENERATE MODAL -->
     <div class="modal-overlay" id="regenModal" onclick="if(event.target===this)closeModal('regenModal')">
-      <div class="modal" style="max-width:560px">
+      <div class="modal modal-wide">
         <div class="modal-header">
           <div class="modal-title">🔄 Regenerate Post</div>
           <button class="modal-close" onclick="closeModal('regenModal')">&#x2715;</button>
@@ -1507,6 +1507,11 @@ if ('serviceWorker' in navigator) {
         <div style="margin-bottom:14px">
           <div style="font-size:12px;font-weight:600;color:var(--gray);text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px">Current Draft</div>
           <div id="regenCurrentDraft" style="background:#f9fafb;border:1px solid var(--border);border-radius:8px;padding:12px;font-size:13px;line-height:1.6;white-space:pre-wrap;max-height:200px;overflow-y:auto"></div>
+        </div>
+        <div class="form-group" style="margin-bottom:10px">
+          <label class="form-label">Title</label>
+          <input type="text" class="form-input" id="regenTitle" maxlength="160" style="width:100%;box-sizing:border-box">
+          <div style="font-size:11px;color:var(--gray);margin-top:3px">A new title is suggested with each regenerate. Change it if you like; it's saved with the post.</div>
         </div>
         <div class="form-group" style="margin-bottom:8px">
           <label class="form-label">What would you like different? <span style="font-size:11px;color:var(--gray);font-weight:400">optional — leave blank for a general improvement</span></label>
@@ -2524,6 +2529,7 @@ if ('serviceWorker' in navigator) {
     <button class="modal-close" onclick="closeModal('bigEditModal')">&#10005;</button>
     <div class="modal-title" id="bigEditTitle">Edit</div>
     <input type="hidden" id="bigEditId">
+    <div class="form-group" style="margin-bottom:10px"><label class="form-label">Title <span style="font-weight:400;color:var(--gray)">(our label on the board; not posted)</span></label><input type="text" class="form-input" id="bigEditTitleInput" maxlength="160" style="width:100%;box-sizing:border-box"></div>
     <div id="bigEditSubjectRow" class="form-group" style="margin-bottom:10px"><label class="form-label">Subject Line</label><input type="text" class="form-input" id="bigEditSubject"></div>
     <textarea class="form-textarea" id="bigEditText"></textarea>
     <div style="display:flex;gap:8px;margin-top:12px;justify-content:flex-end">
@@ -3154,7 +3160,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.44-DEV · Dec 6 2026";
+const BUILD_VERSION = "v6.45-DEV · Dec 6 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -9764,7 +9770,8 @@ function openInlineEdit(contentId) {
   if (!c) return;
   const isEmail = c.channel === "Email";
   document.getElementById("bigEditId").value = contentId;
-  document.getElementById("bigEditTitle").textContent = "Edit: " + (c.title || c.channel || "post");
+  document.getElementById("bigEditTitle").textContent = "Edit " + (c.channel || "post");
+  document.getElementById("bigEditTitleInput").value = c.title || "";
   document.getElementById("bigEditSubjectRow").style.display = isEmail ? "" : "none";
   document.getElementById("bigEditSubject").value = isEmail ? ((c.content_text||"").match(/^SUBJECT:\s*(.+?)(\n|$)/i)?.[1]?.trim() || c.title || "") : "";
   document.getElementById("bigEditText").value = isEmail ? (c.content_text||"").replace(/^SUBJECT:[^\n]*\n?/i,"").trim() : (c.content_text || "");
@@ -9777,10 +9784,13 @@ async function saveInlineEdit() {
   let newText = document.getElementById("bigEditText").value.trim();
   const subj = document.getElementById("bigEditSubject").value.trim();
   if (document.getElementById("bigEditSubjectRow").style.display !== "none" && subj) newText = `SUBJECT: ${subj}\n\n${newText}`;
+  const newTitle = document.getElementById("bigEditTitleInput").value.trim();
+  if (!newTitle) { showToast("Give it a title.", "error"); return; }
   try {
-    await sbUpdate("MyBFFContent", contentId, { content_text: newText, updated_at: new Date().toISOString() }, "id");
+    const upd = { title: newTitle, content_text: newText, updated_at: new Date().toISOString() };
+    await sbUpdate("MyBFFContent", contentId, upd, "id");
     const idx = ALL_CONTENT.findIndex(x => x.id === contentId);
-    if (idx >= 0) ALL_CONTENT[idx] = { ...ALL_CONTENT[idx], content_text: newText };
+    if (idx >= 0) ALL_CONTENT[idx] = { ...ALL_CONTENT[idx], ...upd };
     closeModal("bigEditModal");
     renderStatusBoard();
     showToast("Saved.");
@@ -14418,6 +14428,7 @@ function openRegenModal(contentId) {
   if (!c) return;
   _regenState = { contentId, regenCount: 0 };
   document.getElementById("regenCurrentDraft").textContent = c.content_text || "(no text)";
+  document.getElementById("regenTitle").value = c.title || "";
   document.getElementById("regenFeedback").value = "";
   document.getElementById("regenCount").textContent = "0 of 3 regenerations used";
   document.getElementById("regenBtn").disabled = false;
@@ -14441,16 +14452,18 @@ async function regenPost() {
   const prompt = `Rewrite this ${c.channel || "social"} post.
 
 CURRENT DRAFT:
-${c.content_text || ""}
+${_regenState.newDraft || c.content_text || ""}
 
 CHANGE REQUESTED: ${feedback || "Make it sound more like us: plainer, more specific, less like a template."}
-${isEmail ? 'Keep the "SUBJECT: ..." first line.' : ''}
-Return only the post. No commentary.`;
+${isEmail ? 'Keep the "SUBJECT: ..." line at the top of the post.' : ''}
+First line: "TITLE: " and a short working title for our planning board (3–8 words, describes what the post is about). Then a blank line, then the post. No other commentary.`;
 
   try {
     await loadVoiceExamples();
-    const result = await sendToClaudeForContent(prompt, 1200, { system: buildVoiceBlock(c.channel), webSearch: false });
+    let result = await sendToClaudeForContent(prompt, 1200, { system: buildVoiceBlock(c.channel), webSearch: false });
     _regenState.regenCount++;
+    const tm = String(result).match(/^\s*TITLE:\s*(.+)\n+/i);
+    if (tm) { result = String(result).slice(tm[0].length).trim(); document.getElementById("regenTitle").value = tm[1].trim().replace(/^["']|["']$/g, "").slice(0, 160); }
     document.getElementById("regenCurrentDraft").textContent = result;
     document.getElementById("regenCount").textContent = `${_regenState.regenCount} of 3 regenerations used`;
     document.getElementById("regenFeedback").value = "";
@@ -14473,13 +14486,13 @@ Return only the post. No commentary.`;
 async function acceptRegenDraft() {
   const draft = _regenState.newDraft || document.getElementById("regenCurrentDraft").textContent;
   if (!draft || !_regenState.contentId) return;
+  const title = document.getElementById("regenTitle").value.trim();
   try {
-    await sbUpdate("MyBFFContent", _regenState.contentId, {
-      content_text: draft,
-      updated_at:   new Date().toISOString(),
-    }, "id");
+    const upd = { content_text: draft, updated_at: new Date().toISOString() };
+    if (title) upd.title = title;
+    await sbUpdate("MyBFFContent", _regenState.contentId, upd, "id");
     const idx = ALL_CONTENT.findIndex(x => x.id === _regenState.contentId);
-    if (idx >= 0) ALL_CONTENT[idx] = { ...ALL_CONTENT[idx], content_text: draft };
+    if (idx >= 0) ALL_CONTENT[idx] = { ...ALL_CONTENT[idx], ...upd };
     closeModal("regenModal");
     renderStatusBoard();
     showToast("Draft updated.");
