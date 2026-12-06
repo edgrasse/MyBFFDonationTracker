@@ -1176,6 +1176,7 @@ if ('serviceWorker' in navigator) {
           <div id="progDueBox"></div>
         </div>
         <div id="progAssignBox"></div>
+        <div id="progYearReportBox"></div>
         <div class="card" style="margin-bottom:20px">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
             <div style="font-weight:700;font-size:16px" id="progFriendsTitle">My Friends</div>
@@ -1856,6 +1857,11 @@ if ('serviceWorker' in navigator) {
         <label class="form-label">Notes <span style="color:var(--gray);font-weight:400">(<span id="progNotesCount">0</span>/500)</span></label>
         <textarea class="form-input" id="progNotes" maxlength="500" rows="4" oninput="document.getElementById('progNotesCount').textContent=this.value.length"></textarea>
         <div style="font-size:11px;color:#92400e;margin-top:4px">&#128274; First name and last initial only. Do not put a Friend's full name here.</div>
+      </div>
+      <div class="form-group" id="progSinceRow" style="display:none">
+        <label class="form-label">Date added</label>
+        <input type="date" class="form-input" id="progSince" style="max-width:200px">
+        <div style="font-size:11px;color:var(--gray);margin-top:4px">The day this Friend came to MyBFF. It decides which year they count toward in the Friends-by-year report.</div>
       </div>
       <div class="form-group" id="progDeceasedRow" style="display:none">
         <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="progDeceased" onchange="document.getElementById('progDeceasedOnRow').style.display=this.checked&&!this.dataset.hasDod?'':'none'"> This Friend has passed away</label>
@@ -3148,7 +3154,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.43-DEV · Dec 5 2026";
+const BUILD_VERSION = "v6.44-DEV · Dec 6 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -6660,7 +6666,7 @@ function renderPrograms() {
   renderProgOffers(); progApplyTab();
   if (PROG_TAB === "resources") renderProgResources();
   else if (PROG_TAB === "guide") renderProgGuide();
-  else { renderProgDue(); renderProgAssign(); renderProgFriends(); renderProgCommittee(); renderProgTypes(); progPushRender(); }
+  else { renderProgDue(); renderProgAssign(); renderProgYearReport(); renderProgFriends(); renderProgCommittee(); renderProgTypes(); progPushRender(); }
 }
 
 function renderProgOffers() {
@@ -6789,6 +6795,44 @@ function progVisibleFriends() {
   return PROG_FRIENDS.filter(f => f.owner_username === _progFilter);
 }
 
+// ── Friends taken by year (Chair / Admin). Rebuilt from the live Friends list every time the page renders. ──
+let _progRptOpen = false, _progRptActiveOnly = false;
+function progSinceOf(f) { return String(f.friend_since || f.created_at || "").slice(0, 10); }
+function renderProgYearReport() {
+  const box = document.getElementById("progYearReportBox"); if (!box) return;
+  if (!PROG_ME || !PROG_ME.canSeeAll) { box.innerHTML = ""; return; }
+  const cur = new Date().getFullYear();
+  const pool = PROG_FRIENDS.filter(f => f.owner_username && f.status !== "Pending" && (!_progRptActiveOnly || (f.status === "Active" && !f.deceased)));
+  const waiting = PROG_FRIENDS.filter(f => f.status === "Pending" || !f.owner_username).length;
+  const yearOf = f => { const y = parseInt(progSinceOf(f).slice(0, 4), 10); return y >= 1990 && y <= cur + 1 ? y : null; };
+  const yrs = pool.map(yearOf).filter(Boolean);
+  const first = yrs.length ? Math.min(...yrs) : cur;
+  const years = []; for (let y = cur; y >= first; y--) years.push(y);
+  const noDate = pool.filter(f => !yearOf(f)).length;
+  const people = [...new Set([...pool.map(f => f.owner_username), ...PROG_MEMBERS.filter(m => m.active).map(m => m.username)])];
+  const count = (u, y) => pool.filter(f => f.owner_username === u && (y === null ? !yearOf(f) : yearOf(f) === y)).length;
+  const rows = people.map(u => ({ u, name: progName(u) || u, by: years.map(y => count(u, y)), nd: count(u, null), total: pool.filter(f => f.owner_username === u).length }))
+    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+  const thisYear = pool.filter(f => yearOf(f) === cur).length;
+  const th = "padding:6px 8px;font-size:11px;font-weight:700;color:var(--gray);text-align:right;border-bottom:2px solid var(--border);white-space:nowrap";
+  const td = "padding:6px 8px;font-size:13px;text-align:right;border-bottom:1px solid var(--border)";
+  const cell = n => n ? n : `<span style="color:#d1d5db">0</span>`;
+  box.innerHTML = `<details class="card" style="margin-bottom:20px;border-top:4px solid #7c3aed" ${_progRptOpen ? "open" : ""} ontoggle="_progRptOpen=this.open;this.querySelector('.tg').textContent=this.open?'Hide':'Show'">
+    <summary style="cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <span style="font-weight:700;font-size:16px">&#128202; Friends Taken by Year</span>
+      <span style="font-size:13px;color:var(--gray)">${thisYear} new in ${cur} &middot; ${pool.length} total &middot; <span class="tg" style="color:#7c3aed;font-weight:600">${_progRptOpen ? "Hide" : "Show"}</span></span>
+    </summary>
+    <div style="font-size:12px;color:var(--gray);margin:8px 0 10px">Counted by each Friend's <strong>date added</strong>, under the person who has the Friend now. Updates by itself as Friends are added or accepted.${waiting ? ` ${waiting} waiting to be accepted ${waiting === 1 ? "is" : "are"} not counted yet.` : ""}</div>
+    <label style="font-size:12px;display:inline-flex;gap:6px;align-items:center;cursor:pointer;margin-bottom:8px"><input type="checkbox" ${_progRptActiveOnly ? "checked" : ""} onchange="_progRptActiveOnly=this.checked;renderProgYearReport()"> Only Friends who are still active</label>
+    <div style="overflow-x:auto"><table style="border-collapse:collapse;width:100%;min-width:${200 + years.length * 60}px">
+      <thead><tr><th style="${th};text-align:left">Committee member</th>${years.map(y => `<th style="${th}">${y}</th>`).join("")}${noDate ? `<th style="${th}" title="No date added on file">No date</th>` : ""}<th style="${th}">Total</th></tr></thead>
+      <tbody>${rows.map(r => `<tr><td style="${td};text-align:left;font-weight:600">${esc(r.name)}${PROG_MEMBERS.some(m => m.username === r.u && m.active) ? "" : ` <span style="font-size:11px;color:var(--gray);font-weight:400">(not in rotation)</span>`}</td>${r.by.map(n => `<td style="${td}">${cell(n)}</td>`).join("")}${noDate ? `<td style="${td}">${cell(r.nd)}</td>` : ""}<td style="${td};font-weight:700">${r.total}</td></tr>`).join("")}</tbody>
+      <tfoot><tr><td style="${td};text-align:left;font-weight:700;border-top:2px solid var(--border)">All</td>${years.map(y => `<td style="${td};font-weight:700;border-top:2px solid var(--border)">${pool.filter(f => yearOf(f) === y).length}</td>`).join("")}${noDate ? `<td style="${td};font-weight:700;border-top:2px solid var(--border)">${noDate}</td>` : ""}<td style="${td};font-weight:700;border-top:2px solid var(--border)">${pool.length}</td></tr></tfoot>
+    </table></div>
+    ${noDate ? `<div style="font-size:12px;color:#92400e;margin-top:8px">${noDate} Friend${noDate === 1 ? " has" : "s have"} no date added. Use Edit on the Friend to fill it in.</div>` : ""}
+  </details>`;
+}
+
 function renderProgFriends() {
   const box = document.getElementById("progFriendsBox"), sel = document.getElementById("progFriendFilter");
   if (PROG_ME.canSeeAll) {
@@ -6819,7 +6863,8 @@ function renderProgFriends() {
           ${f.status === "Inactive" ? ` <span class="badge" style="background:#f3f4f6;color:#6b7280">Inactive</span>` : ""}
           ${f.review_note ? ` <span class="badge" style="background:#fee2e2;color:#b91c1c;font-weight:700" title="Editing this Friend clears the marker">&#9888; ${esc(f.review_note)}</span>` : ""}
           ${!dates.length ? ` <span class="badge" style="background:#fef3c7;color:#92400e;font-weight:700">&#128197; ${f.aplos_no_dates ? "No dates in Aplos &mdash; please add" : "No dates yet &mdash; please add"}</span>` : ""}
-          ${showOwner ? ` <span style="font-size:12px;color:var(--gray)">&middot; ${esc(progName(f.owner_username) || "Unassigned")}</span>` : ""}</div>
+          ${showOwner ? ` <span style="font-size:12px;color:var(--gray)">&middot; ${esc(progName(f.owner_username) || "Unassigned")}</span>` : ""}
+          ${progSinceOf(f) ? ` <span style="font-size:12px;color:var(--gray)">&middot; added ${esc(new Date(progSinceOf(f) + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }))}</span>` : ""}</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button class="btn btn-outline btn-sm" data-act="adddate" data-id="${esc(f.id)}" onclick="progClick(this)">+ Date</button>
           <button class="btn btn-outline btn-sm" data-act="addrel" data-id="${esc(f.id)}" onclick="progClick(this)">+ Related</button>
@@ -7213,6 +7258,7 @@ function progB64ToBytes(b64u) {
 }
 async function progPushCall(action, extra) { return workerCall({ method: "PUSH_ACTION", action, ...(extra || {}) }); }
 
+let _progPushOpen = false;   // starts folded to one line; stays open while someone is changing it
 async function progPushRender() {
   const box = document.getElementById("progPushBox");
   if (!box) return;
@@ -7237,14 +7283,18 @@ async function progPushRender() {
   const emailOn = mem.notify_email_on !== false;
   const emailDays = Number.isInteger(mem.notify_email_days) && mem.notify_email_days >= 1 && mem.notify_email_days <= 7 ? mem.notify_email_days : 1;
   const nothing = !emailOn && !devOn;
-  box.innerHTML = `<div class="card" style="margin-bottom:20px;border-top:4px solid #2563eb">
-    <div style="font-weight:700;font-size:16px;margin-bottom:2px">&#128276; How do you want to be reminded?</div>
-    <div style="font-size:12px;color:var(--gray);margin-bottom:6px">Pick any or all. This only affects you.</div>
+  const summary = ["In the Hub", emailOn && mem.notify_email ? (emailDays === 1 ? "Email daily" : `Email every ${emailDays} days`) : "", devOn ? (isPhone ? "Phone notifications" : "This computer") : ""].filter(Boolean).join(" · ");
+  box.innerHTML = `<details class="card" style="margin-bottom:16px;border-top:4px solid #2563eb;padding-top:10px;padding-bottom:10px" ${_progPushOpen ? "open" : ""} ontoggle="_progPushOpen=this.open;this.querySelector('.tg').textContent=this.open?'Done':'Change'">
+    <summary style="cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <span style="font-weight:700;font-size:14px">&#128276; Reminders: <span style="font-weight:400;color:#374151">${esc(summary)}</span></span>
+      <span class="tg" style="font-size:12px;color:#2563eb;font-weight:600">${_progPushOpen ? "Done" : "Change"}</span>
+    </summary>
+    <div style="font-size:12px;color:var(--gray);margin:8px 0 6px">Pick any or all. This only affects you.</div>
     ${row(`<label style="display:flex;gap:8px;align-items:flex-start;font-size:14px"><input type="checkbox" checked disabled style="margin-top:3px"> <span><strong>In the Hub</strong> <span style="color:var(--gray);font-size:12px">&mdash; the Due Soon list above (always on)</span></span></label>`)}
     ${row(`<label style="display:flex;gap:8px;align-items:flex-start;font-size:14px"><input type="checkbox" data-act="prefemail" onclick="progClick(this)" ${emailOn ? "checked" : ""} ${mem.notify_email ? "" : "disabled"} style="margin-top:3px"> <span><strong>Email</strong> <span style="color:var(--gray);font-size:12px">&mdash; one morning email of upcoming dates, plus new-Friend offers${mem.notify_email ? " to " + esc(mem.notify_email) : ""}</span></span></label>${mem.notify_email && emailOn ? `<div style="margin:8px 0 0 26px;font-size:13px"><label for="progEmailDays" style="font-weight:600">How often should date reminders come by email?</label><br><select id="progEmailDays" class="form-select" data-act="prefdays" onchange="progClick(this)" style="margin-top:4px;max-width:260px">${[1, 2, 3, 4, 5, 6, 7].map(n => `<option value="${n}" ${n === emailDays ? "selected" : ""}>${n === 1 ? "Every day" : n === 7 ? "Every 7 days (weekly, the longest)" : "Every " + n + " days"}</option>`).join("")}</select><div style="font-size:12px;color:var(--gray);margin-top:4px">${emailDays === 1 ? "You get an email on each morning something is due." : "Reminders are saved up and sent together, so none are missed."} New-Friend offers still email right away${devOn ? ", and phone notifications still come each day" : ""}.</div></div>` : ""}${mem.notify_email ? "" : `<div style="font-size:12px;color:#92400e;margin-top:4px">No email address is saved for you yet. Ask an Admin to add one.</div>`}`)}
     ${row(`<label style="display:flex;gap:8px;align-items:flex-start;font-size:14px"><input type="checkbox" data-act="pushtoggle" onclick="progClick(this)" ${devOn ? "checked" : ""} ${devBox} style="margin-top:3px"> <span><strong>${isPhone ? "Notifications on this phone" : "Notifications on this computer"}</strong> <span style="color:var(--gray);font-size:12px">&mdash; a short alert on this device${isPhone ? "" : " (optional)"}. Turn on separately for each device you use.</span></span></label>${devHtml}`)}
     ${nothing ? `<div style="font-size:12px;color:#92400e;margin-top:8px">&#9888; With email and notifications both off, you'll only see new-Friend offers and reminders when you open the Hub.</div>` : ""}
-  </div>`;
+  </details>`;
 }
 
 async function progPushEnable() {
@@ -7393,6 +7443,12 @@ function progOpenFriendModal(id) {
   document.getElementById("progDeceasedOn").value = "";
   document.getElementById("progDeceasedOnRow").style.display = dBox.checked && !hasDod ? "" : "none";
   if (f && f.status !== "Pending") document.getElementById("progStatus").value = f.status;
+  // Date added: Chair/Admin can correct it; new Friends default to today
+  const sinceRow = document.getElementById("progSinceRow"), since = document.getElementById("progSince");
+  sinceRow.style.display = PROG_ME && (PROG_ME.canSeeAll || !f) ? "" : "none";
+  since.max = localDateStr(new Date());
+  since.value = f ? String(f.friend_since || "").slice(0, 10) : localDateStr(new Date());
+  since.dataset.orig = since.value;
   const note = document.getElementById("progNewFriendNote");
   if (f) note.textContent = "";
   else {
@@ -7419,6 +7475,11 @@ async function progSaveFriend() {
     last_initial: document.getElementById("progLastInitial").value.trim().toUpperCase(),
     notes: document.getElementById("progNotes").value
   };
+  const sinceEl = document.getElementById("progSince");
+  if (document.getElementById("progSinceRow").style.display !== "none" && sinceEl.value) {
+    if (sinceEl.value > localDateStr(new Date())) { showToast("The date added can't be in the future.", "error"); return; }
+    if (!id || sinceEl.value !== sinceEl.dataset.orig) body.friend_since = sinceEl.value;
+  }
   const btn = document.getElementById("progFriendSaveBtn"); btn.disabled = true;
   try {
     if (id) {
