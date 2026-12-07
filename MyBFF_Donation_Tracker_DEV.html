@@ -202,6 +202,7 @@ tr:last-child td { border-bottom: none; }
 .form-input:focus, .form-select:focus, .form-textarea:focus { border-color: var(--gold); }
 .form-textarea { resize: vertical; min-height: 80px; }
 textarea.form-textarea, textarea.form-input { max-height: 70vh; overflow-y: auto; line-height: 1.5; }
+textarea.form-textarea { width: 100%; box-sizing: border-box; }
 .modal.modal-wide { max-width: min(960px, 96vw); }
 /* Newsletter designer: the MyBFF newsletter template (matches the issues made in Canva), saved as a PDF in the Hub */
 #nlDesigner { position: fixed; inset: 0; z-index: 3000; background: #d1d5db; overflow: auto; display: none; }
@@ -3174,7 +3175,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.48-DEV · Dec 6 2026";
+const BUILD_VERSION = "v6.49-DEV · Dec 6 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -9749,6 +9750,29 @@ async function deleteContentRecord(contentId) {
   } catch(e) { showToast("Error: " + e.message, "error"); }
 }
 
+// Trims a newsletter section to fit. For the Q&A it cuts but never rewrites the Friend's own words.
+async function nlShortenBlock(blockId, wordLimit, charLimit, statsId, warningId) {
+  const ta = document.getElementById(blockId); if (!ta || !ta.value.trim()) return;
+  const isQA = blockId === "aiNLBlock1";
+  const prompt = isQA
+    ? `Shorten this newsletter Q&A to at most ${wordLimit} words and ${charLimit} characters.
+Keep every question exactly as written. Keep each answer in the Friend's own words: only remove sentences or phrases, never reword, add or summarize. Keep the format: question on one line, answer on the next, a blank line between pairs. Keep any "- Name" signature line.
+No em dashes. Return only the Q&A.
+
+${ta.value}`
+    : `Shorten this newsletter article summary to at most ${wordLimit} words and ${charLimit} characters.
+Keep the headline as the first line. Keep the key facts and numbers; cut the least important sentences. Plain, short sentences. No em dashes. Keep the last line ("You can read the full article here.") if there is one. Return only the text.
+
+${ta.value}`;
+  const warn = document.getElementById(warningId); if (warn) warn.textContent = "Shortening…";
+  try {
+    ta.value = (await sendToClaudeForContent(prompt, 1500, { webSearch: false, tidy: true })).trim();
+    if (isQA) _aiNL.sections.qa = ta.value; else _aiNL.sections.article = ta.value;
+  } catch (e) { showToast("Could not shorten: " + e.message, "error"); }
+  updateNLBlockStats(blockId, statsId, warningId, wordLimit, charLimit);
+  autoGrowTA(ta);
+}
+
 function updateNLBlockStats(blockId, statsId, warningId, wordLimit, charLimit) {
   const ta = document.getElementById(blockId);
   const stats = document.getElementById(statsId);
@@ -9764,7 +9788,7 @@ function updateNLBlockStats(blockId, statsId, warningId, wordLimit, charLimit) {
   if (warn) {
     if (overWords || overChars) {
       warn.style.display = '';
-      warn.textContent = `⚠️ Over limit: ${overWords ? words + ' words (max ' + wordLimit + ')' : ''} ${overWords && overChars ? ' · ' : ''} ${overChars ? chars + ' characters (max ' + charLimit + ')' : ''}`.trim();
+      warn.innerHTML = `⚠️ Long for the page: ${overWords ? `${words} words (about ${wordLimit} fit)` : `${chars} characters (about ${charLimit} fit)`}. The layout shrinks text a little, so it may still fit. <button class="btn btn-outline btn-sm" style="padding:1px 8px;margin-left:6px" onclick="nlShortenBlock('${blockId}',${wordLimit},${charLimit},'${statsId}','${warningId}')">✂ Shorten it</button>`;
     } else {
       warn.style.display = 'none';
     }
@@ -15685,7 +15709,7 @@ ${evList}
 Return only the plain event list. Nothing else.`;
     }
 
-    const result = await sendToClaudeForContent(prompt, 1500, { webSearch: section === 'article' });   // only the news article needs the web
+    const result = await sendToClaudeForContent(prompt, 1500, { webSearch: section === 'article', tidy: section !== 'events' });   // only the news article needs the web; events keep their dashes
     _aiNL.sections[section] = result.trim();
 
     if (textEl)    textEl.value = result.trim();
@@ -16241,7 +16265,7 @@ if (document.readyState === 'loading') {
       <!-- Step 3: Three copy blocks for Canva -->
       <div id="aiNLStep3" style="display:none;">
         <div style="background:#fffbeb;border:1.5px solid #f59e0b;border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:13px;color:#92400e">
-          &#128203; <strong>Ready to paste into Canva.</strong> Copy each block into the corresponding section. Text is formatted with bold questions and Open Sans 10pt styling notes below each block.
+          &#128240; <strong>Check the three sections below, then click “Lay Out &amp; Save PDF”</strong> at the bottom. The Hub lays them out in the newsletter template and saves the PDF to the Asset Library. (Copy Text still works if you'd rather paste into Canva.)
         </div>
 
         <!-- Block 1: Q&A -->
@@ -16256,7 +16280,7 @@ if (document.readyState === 'loading') {
             style="font-size:13px;line-height:1.7;font-family:'Open Sans',Arial,sans-serif;color:#000"
             placeholder="Q&A block will appear here…"
             oninput="updateNLBlockStats('aiNLBlock1','nlBlock1Stats','nlBlock1Warning',225,1300)"></textarea>
-          <div style="font-size:11px;color:var(--gray);margin-top:4px">Format note: Questions are BOLD, answers are regular text. Font: Open Sans 10pt, black, left-justified.</div>
+          <div style="font-size:11px;color:var(--gray);margin-top:4px">Each question on its own line ending in “?”, its answer on the next line. Questions come out bold in the layout.</div>
         </div>
 
         <!-- Block 2: Article -->
@@ -16271,7 +16295,7 @@ if (document.readyState === 'loading') {
             style="font-size:13px;line-height:1.7;font-family:'Open Sans',Arial,sans-serif;color:#000"
             placeholder="Article summary will appear here…"
             oninput="updateNLBlockStats('aiNLBlock2','nlBlock2Stats','nlBlock2Warning',200,1200)"></textarea>
-          <div style="font-size:11px;color:var(--gray);margin-top:4px">Format note: Title is BOLD, body text is regular. Font: Open Sans 10pt, black, left-justified.</div>
+          <div style="font-size:11px;color:var(--gray);margin-top:4px">First line is the headline. The article link is added at the end automatically.</div>
         </div>
 
         <!-- Block 3: Events -->
@@ -16283,7 +16307,7 @@ if (document.readyState === 'loading') {
           <textarea id="aiNLBlock3" class="form-textarea" rows="6"
             style="font-size:13px;line-height:1.7;font-family:'Open Sans',Arial,sans-serif;color:#000"
             placeholder="Events list will appear here…"></textarea>
-          <div style="font-size:11px;color:var(--gray);margin-top:4px">Format note: Event name is BOLD, date is regular text. Font: Open Sans 10pt, black, left-justified. No times listed.</div>
+          <div style="font-size:11px;color:var(--gray);margin-top:4px">One event per line: Event — Date — Place. The date comes out bold in the layout.</div>
         </div>
 
         <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:8px">
