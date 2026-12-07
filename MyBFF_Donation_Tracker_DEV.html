@@ -3174,7 +3174,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.47-DEV · Dec 6 2026";
+const BUILD_VERSION = "v6.48-DEV · Dec 6 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -11466,7 +11466,7 @@ function renderAISettings() {
 // Short Voice Card + House Rules + a few real example posts, cached by the Worker between calls.
 // ═══════════════════════════════════════════════════════════
 let VOICE_EXAMPLES = null;
-const MYBFF_BANNED = ["battle with cancer","lost their battle","giving back","making a difference","impactful","raising awareness","in these trying times","we are committed to"];
+const MYBFF_BANNED = ["battle with cancer","lost their battle","fighting cancer","fight against cancer","cancer fight","cancer warrior","giving back","impactful","raising awareness","in these trying times","we are committed to"];
 async function loadVoiceExamples(force) {
   if (VOICE_EXAMPLES && !force) return VOICE_EXAMPLES;
   try { VOICE_EXAMPLES = (await sbGet("MyBFFVoiceExamples", "order=created_at.desc")) || []; }
@@ -11509,7 +11509,7 @@ function buildVoiceBlock(channel) {
   }
   const ch = ["facebook","instagram","email"].filter(k => c["channel_" + k]).map(k => `${k[0].toUpperCase() + k.slice(1)}: ${c["channel_" + k]}`);
   if (ch.length) L.push("", "CHANNEL NOTES", ...ch);
-  L.push("", `HASHTAGS: social posts end with hashtags on their own line: ${c.hashtags || "#MakeTodayCount #MyBFF"} plus at most 2 that fit the post. Never mid-sentence.`);
+  L.push("", `HASHTAGS: social posts end with one line of hashtags, five at most, starting with ${c.hashtags || "#MakeTodayCount #MyBFF"}; add ones that fit the post (e.g. #CancerSupport, the event). Never mid-sentence.`);
   const ex = (VOICE_EXAMPLES || []).filter(e => e.active !== false && e.body);
   if (ex.length) {
     const pick = [...ex.filter(e => e.channel === channel), ...ex.filter(e => e.channel !== channel)].slice(0, 8);
@@ -14558,7 +14558,7 @@ First line: "TITLE: " and a short working title for our planning board (3–8 wo
 
   try {
     await loadVoiceExamples();
-    let result = await sendToClaudeForContent(prompt, 1200, { system: buildVoiceBlock(c.channel), webSearch: false });
+    let result = await sendToClaudeForContent(prompt, 1200, { system: buildVoiceBlock(c.channel), webSearch: false, tidy: true });
     _regenState.regenCount++;
     const tm = String(result).match(/^\s*TITLE:\s*(.+)\n+/i);
     if (tm) { result = String(result).slice(tm[0].length).trim(); document.getElementById("regenTitle").value = tm[1].trim().replace(/^["']|["']$/g, "").slice(0, 160); }
@@ -14763,7 +14763,7 @@ async function generateContentDraft() {
 
     await loadVoiceExamples();
     const prompt = buildGenerationPrompt(_aiGen.contentType, formData, AI_CONFIG);
-    const result = await sendToClaudeForContent(prompt, 1200, { system: buildVoiceBlock(_aiGen.contentType === 'Email' ? 'Email' : 'Facebook/Instagram'), webSearch: false });
+    const result = await sendToClaudeForContent(prompt, 1200, { system: buildVoiceBlock(_aiGen.contentType === 'Email' ? 'Email' : 'Facebook/Instagram'), webSearch: false, tidy: true });
 
     _aiGen.lastDraft = result.trim();
     _aiGen.firstDraft = _aiGen.firstDraft || _aiGen.lastDraft;
@@ -14813,7 +14813,7 @@ async function regenerateContentDraft() {
 
     await loadVoiceExamples();
     const prompt = buildGenerationPrompt(_aiGen.contentType, formData, AI_CONFIG);
-    const result = await sendToClaudeForContent(prompt, 1200, { system: buildVoiceBlock(_aiGen.contentType === 'Email' ? 'Email' : 'Facebook/Instagram'), webSearch: false });
+    const result = await sendToClaudeForContent(prompt, 1200, { system: buildVoiceBlock(_aiGen.contentType === 'Email' ? 'Email' : 'Facebook/Instagram'), webSearch: false, tidy: true });
 
     let subject = _aiGen.lastSubject;
     let body = result.trim();
@@ -15015,6 +15015,10 @@ function buildGenerationPrompt(contentType, formData, brandBrain) {
 // ─── API Wrapper ──────────────────────────────────────────────────────────────
 
 // opts.system  — the cached voice block (buildVoiceBlock); opts.webSearch — only when the AI must read the web
+// Posts and emails never contain em dashes (house style); the AI still slips them in, so they are swapped for a comma
+function mybffTidy(t) {
+  return String(t || "").replace(/\s*\u2014\s*/g, ", ").replace(/,\s*([,.!?])/g, "$1").replace(/^,\s*/gm, "");
+}
 async function sendToClaudeForContent(prompt, maxTokens = 1000, opts = {}) {
   const res = await workerCall({
     method:        'CLAUDE_API',
@@ -15026,8 +15030,8 @@ async function sendToClaudeForContent(prompt, maxTokens = 1000, opts = {}) {
     ...(opts.webSearch !== undefined ? { webSearch: !!opts.webSearch } : {}),
   });
   if (res && res.error) throw new Error(res.error);
-  if (res && res.content) return res.content;
-  if (typeof res === 'string') return res;
+  if (res && res.content) return opts.tidy ? mybffTidy(res.content) : res.content;
+  if (typeof res === 'string') return opts.tidy ? mybffTidy(res) : res;
   throw new Error('Unexpected response format from worker.');
 }
 
@@ -15305,7 +15309,7 @@ async function planDraftAll() {
     const batch = P.map.slice(i, i + 5);
     planProgress(`Writing posts ${i + 1}–${i + batch.length} of ${P.map.length}…`);
     try {
-      const out = await sendToClaudeForContent(planDraftPrompt(batch, openers), 3500, { system, webSearch: false });
+      const out = await sendToClaudeForContent(planDraftPrompt(batch, openers), 3500, { system, webSearch: false, tidy: true });
       const arr = JSON.parse(out.replace(/```json\n?|```/gi, "").trim().replace(/^[^\[]*/, "").replace(/[^\]]*$/, ""));
       (Array.isArray(arr) ? arr : []).forEach(o => { const p = batch[parseInt(String(o.id).replace(/\D/g, ""), 10) - 1]; if (p && o.text) { P.drafts[p.key] = String(o.text).trim(); openers.push(String(o.text).trim().split("\n")[0].slice(0, 80)); } });
     } catch (e) { batch.forEach(p => { if (!P.drafts[p.key]) P.drafts[p.key] = ""; }); planProgress(`A batch failed (${e.message}). Use 🔄 on any empty post to try it again.`, true); }
@@ -15361,7 +15365,7 @@ ${note ? "Change requested: " + note : "Make it sound more like a person wrote i
 Do not open like any of these other posts this month:
 ${others.map(o => "- " + o).join("\n")}
 Return only the post.`;
-    P.drafts[key] = (await sendToClaudeForContent(prompt, 1200, { system: buildVoiceBlock("Facebook/Instagram"), webSearch: false })).trim();
+    P.drafts[key] = (await sendToClaudeForContent(prompt, 1200, { system: buildVoiceBlock("Facebook/Instagram"), webSearch: false, tidy: true })).trim();
     planProgress(""); planRenderStep3();
   } catch (e) { planProgress("Rewrite failed: " + e.message, true); }
 }
