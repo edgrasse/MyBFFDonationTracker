@@ -3175,7 +3175,7 @@ if ('serviceWorker' in navigator) {
 // ═══════════════════════════════════════════════════════════
 const WORKER_URL = "https://mybff-proxy.ed-53c.workers.dev"; // own Worker (was grasse-apps-proxy)
 const APP_ID = "mybff-dev";
-const BUILD_VERSION = "v6.49-DEV · Dec 6 2026";
+const BUILD_VERSION = "v6.50-DEV · Dec 13 2026";
 
 // ═══════════════════════════════════════════════════════════
 // WORKER CLIENT — all Supabase calls go through Cloudflare
@@ -6782,6 +6782,7 @@ function renderProgAssign() {
   if (!pend.length && !stuck.length) { box.innerHTML = ""; return; }
   const memberOptions = PROG_MEMBERS.filter(m => m.active).map(m => `<option value="${esc(m.username)}">${esc(progName(m.username))}</option>`).join("");
   const assignCtl = (fid) => PROG_ME.canSeeAll ? `<select class="form-select" id="progAssignSel_${esc(fid)}" style="max-width:200px;display:inline-block"><option value="">Assign to…</option>${memberOptions}</select>
+      <label style="font-size:12px;display:inline-flex;gap:4px;align-items:center;cursor:pointer" title="Move this person to the back of the rotation, as if they had accepted an offer"><input type="checkbox" id="progAssignTurn_${esc(fid)}" checked> counts as their turn</label>
       <button class="btn btn-gold btn-sm" data-act="assign" data-id="${esc(fid)}" onclick="progClick(this)">Assign</button>` : "";
   box.innerHTML = `<div class="card" style="margin-bottom:20px;border-top:4px solid #7c3aed">
     <div style="font-weight:700;font-size:16px;margin-bottom:4px">&#128203; Waiting for assignment</div>
@@ -6945,9 +6946,30 @@ async function progSaveRel() {
   finally { btn.disabled = false; }
 }
 
+// Hand-ordering the rotation: ▲▼ to move people, "Make next" to choose who gets the next Friend
+let _progOrderEdit = null;   // { order: [usernames in rotation], next: username } while editing
+function progOrderEditor(box) {
+  const E = _progOrderEdit, out = PROG_MEMBERS.filter(m => !E.order.includes(m.username));
+  box.innerHTML = `<div class="card" style="margin-bottom:20px;border:2px solid var(--gold)">
+    <div style="font-weight:700;font-size:16px;margin-bottom:4px">&#9998; Change the rotation order</div>
+    <div style="font-size:12px;color:var(--gray);margin-bottom:10px">Use ▲▼ to move people. New Friends are offered from the person marked <strong>Next</strong>, then down the list and back to the top. Someone who can't take a Friend right now can go to the bottom, or an Admin can untick “In the rotation” with Edit on their row.</div>
+    ${E.order.map((u, i) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--border)">
+      <div>${i + 1}. <strong>${esc(progName(u) || u)}</strong> ${u === E.next ? `<span class="badge" style="background:#dcfce7;color:#166534">Next</span>` : ""}</div>
+      <div style="display:flex;gap:4px">
+        ${u === E.next ? "" : `<button class="btn btn-outline btn-sm" style="padding:2px 8px" data-act="ordnext" data-id="${esc(u)}" onclick="progClick(this)">Make next</button>`}
+        <button class="btn btn-outline btn-sm" style="padding:2px 9px" data-act="ordup" data-id="${esc(u)}" onclick="progClick(this)" ${i ? "" : "disabled"} aria-label="Move up">▲</button>
+        <button class="btn btn-outline btn-sm" style="padding:2px 9px" data-act="orddown" data-id="${esc(u)}" onclick="progClick(this)" ${i < E.order.length - 1 ? "" : "disabled"} aria-label="Move down">▼</button>
+      </div></div>`).join("")}
+    ${out.length ? `<div style="font-size:12px;color:var(--gray);padding-top:8px;border-top:1px solid var(--border)">Not in the rotation: ${out.map(m => esc(progName(m.username) || m.username)).join(", ")}</div>` : ""}
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+      <button class="btn btn-outline btn-sm" data-act="ordcancel" onclick="progClick(this)">Cancel</button>
+      <button class="btn btn-gold btn-sm" data-act="ordsave" onclick="progClick(this)">Save order</button>
+    </div></div>`;
+}
 function renderProgCommittee() {
   const box = document.getElementById("progCommitteeBox");
   if (!PROG_ME.canSeeAll) { box.innerHTML = ""; return; }
+  if (_progOrderEdit) { progOrderEditor(box); return; }
   const pointer = PROG_STATE && PROG_STATE.pointer_username;
   // The next new Friend goes to the first person from here who has no unanswered offer (so Friends entered together go to different people)
   const openOffers = new Set((PROG_OFFERS || []).filter(o => o.status === "Pending").map(o => o.offered_to));
@@ -6960,6 +6982,7 @@ function renderProgCommittee() {
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
       <div style="font-weight:700;font-size:16px">&#128101; Committee &amp; Rotation</div>
       <div style="display:flex;gap:8px">
+        <button class="btn btn-outline btn-sm" data-act="ordedit" onclick="progClick(this)">&#9998; Change order</button>
         <button class="btn btn-outline btn-sm" data-act="randomize" onclick="progClick(this)">&#127922; Randomize order</button>
         ${PROG_ME.isAdmin ? `<button class="btn btn-gold btn-sm" data-act="addmember" onclick="progClick(this)">+ Add member</button>` : ""}
       </div>
@@ -7367,8 +7390,9 @@ async function progClick(el) {
     } else if (act === "assign") {
       const sel = document.getElementById("progAssignSel_" + id);
       if (!sel || !sel.value) { showToast("Choose who to assign this Friend to.", "error"); return; }
-      await progAction("friend_assign", { friend_id: id, username: sel.value });
-      showToast("Assigned.", "success"); await loadProgramsData(); renderPrograms();
+      const turn = document.getElementById("progAssignTurn_" + id);
+      await progAction("friend_assign", { friend_id: id, username: sel.value, count_turn: !!(turn && turn.checked) });
+      showToast(turn && turn.checked ? "Assigned, and moved to the back of the rotation." : "Assigned. Rotation order unchanged.", "success"); await loadProgramsData(); renderPrograms();
     } else if (act === "unassign") {
       const f = PROG_FRIENDS.find(x => x.id === id); if (!f) return;
       if (!confirm(`Undo the assignment of ${progLabel(f)} to ${progName(f.owner_username) || f.owner_username}?\n\nThe Friend comes off their list and is offered to the next person in the rotation, who must accept it.`)) return;
@@ -7399,6 +7423,22 @@ async function progClick(el) {
       if (!f || !confirm(`Delete ${progLabel(f)} and all of their dates? This cannot be undone. (To stop reminders but keep the record, set them to Inactive instead.)`)) return;
       await sbDelete("MyBFFProgFriends", id, "id");
       PROG_FRIENDS = PROG_FRIENDS.filter(x => x.id !== id); PROG_DATES = PROG_DATES.filter(x => x.friend_id !== id); PROG_RELS = PROG_RELS.filter(x => x.friend_id !== id && x.related_friend_id !== id); updateProgBadge(); renderPrograms();
+    } else if (act === "ordedit") {
+      const order = PROG_MEMBERS.filter(m => m.active).map(m => m.username);
+      const p = PROG_STATE && PROG_STATE.pointer_username;
+      _progOrderEdit = { order, next: order.includes(p) ? p : order[0] }; renderProgCommittee();
+    } else if (act === "ordup" || act === "orddown") {
+      const a = _progOrderEdit.order, i = a.indexOf(id), j = i + (act === "ordup" ? -1 : 1);
+      if (i >= 0 && j >= 0 && j < a.length) { [a[i], a[j]] = [a[j], a[i]]; renderProgCommittee(); }
+    } else if (act === "ordnext") {
+      _progOrderEdit.next = id; renderProgCommittee();
+    } else if (act === "ordcancel") {
+      _progOrderEdit = null; renderProgCommittee();
+    } else if (act === "ordsave") {
+      el.disabled = true;
+      await progAction("order_set", { order: _progOrderEdit.order, next: _progOrderEdit.next });
+      _progOrderEdit = null;
+      showToast("Rotation order saved.", "success"); await loadProgramsData(); renderPrograms();
     } else if (act === "randomize") {
       if (!confirm("Shuffle the rotation order? The next new Friend will go to whoever lands first.")) return;
       await progAction("order_randomize"); showToast("Rotation order shuffled.", "success"); await loadProgramsData(); renderPrograms();
